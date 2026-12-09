@@ -30,25 +30,36 @@ It works in singleplayer and on servers. Players joining a server don't need it.
 
 ## Benchmark
 
-A tick over 50 ms is a lag spike: the server can't keep 20 TPS. Here is how many of them a fast flight causes.
+A tick over 50 ms is a lag spike: the server can't keep 20 TPS.
 
-| Modpack | Lag spikes without | With Multi-Core | Fewer |
+![Lag spikes while flying: 289 to 13 in vanilla, 297 to 16 with the backport mods, 390 to 63 in Dregora](media/lag-spikes.png)
+
+![Dregora tick times: median 41 to 15 ms, slowest 5% 143 to 66 ms, slowest 1% 2.4 s to 509 ms](media/dregora-ticks.png)
+
+![Pregen speed: vanilla 140 to 144, backport mods 121 to 141, Dregora 49 to 63 chunks per second](media/pregen.png)
+
+<details>
+<summary>The numbers as tables</summary>
+
+| Lag spikes (ticks over 50 ms) | Without | With Multi-Core | Change |
 |---|---|---|---|
-| Vanilla 1.12.2 | 289 | 13 | 96% |
-| Backport family mods | 297 | 16 | 95% |
-| RLCraft Dregora (234 mod jars) | 390 | 63 | 84% |
+| Vanilla 1.12.2 | 289 | 13 | -96% |
+| Backport family mods | 297 | 16 | -95% |
+| RLCraft Dregora (234 mod jars) | 390 | 63 | -84% |
 
-In Dregora, the heaviest pack tested:
-
-- The median tick drops from 41 ms to 15 ms.
-- The worst 1% of ticks drop from 2.4 seconds to 0.5 seconds.
-- Pregenerating a world is 29% faster: 63 chunks/s instead of 49.
+| Dregora tick time | Without | With Multi-Core | Change |
+|---|---|---|---|
+| Median | 41 ms | 15 ms | -63% |
+| Slowest 5% | 143 ms | 66 ms | -54% |
+| Slowest 1% | 2,388 ms | 509 ms | -79% |
 
 | Pregen speed | Without | With Multi-Core | Change |
 |---|---|---|---|
 | Vanilla 1.12.2 | 140 chunks/s | 144 chunks/s | +3% |
 | Backport family mods | 121 chunks/s | 141 chunks/s | +17% |
 | RLCraft Dregora | 49 chunks/s | 63 chunks/s | +29% |
+
+</details>
 
 How it was measured: a dedicated Cleanroom 0.7.18 server on Java 25 with 8 GB, view distance 16, a fresh world
 each time. 1,089 chunks are pregenerated, then one player flies 40 seconds at 33 blocks/s (799 ticks). Every
