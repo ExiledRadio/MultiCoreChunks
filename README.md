@@ -1,8 +1,14 @@
 # Multi-Core Chunks
 
-A Cleanroom mod for Minecraft 1.12.2 that moves chunk work off the server thread and onto your other CPU cores.
-New land generates on its own thread, saved chunks load ahead of you, and chunk saves are encoded on worker
-threads, so the server keeps ticking while you explore.
+Minecraft 1.12.2 does almost all chunk work on one thread. When you explore, that thread generates new land,
+loads saved chunks and writes them back to disk, and the server lags behind. Multi-Core Chunks spreads that work
+over the rest of your CPU. New land generates on its own thread, saved chunks load before you reach them, and
+saves are encoded in the background. In our tests, lag spikes while flying dropped by 84 to 96 percent.
+
+[![Flying without and with Multi-Core](media/flight-compare.jpg)](https://github.com/ExiledRadio/MultiCoreChunks/releases/download/0.1.0-beta/multicore-flight-side-by-side-small.mp4)
+
+Same flight, same moment. Left: without Multi-Core, the world ends a few chunks ahead. Right: with it, terrain
+reaches the horizon. Click the picture for the 15 second video.
 
 **This is a beta for early access testers.** Back up your worlds before trying it.
 
@@ -24,15 +30,30 @@ It works in singleplayer and on servers. Players joining a server don't need it.
 
 ## Benchmark
 
-One player flying at 33 blocks/s for 40 seconds with view distance 16, on a dedicated Cleanroom 0.7.18 server.
-Each number is the average of three runs. The backport and Dregora runs also had
-`population.skipUngeneratedNotify=true`, which is off by default.
+A tick over 50 ms is a lag spike: the server can't keep 20 TPS. Here is how many of them a fast flight causes.
 
-| Setup | Ticks over 50 ms, without | With Multi-Core | Pregen, without | With Multi-Core |
-|---|---|---|---|---|
-| Vanilla | 289 of 799 | 13 | 140 chunks/s | 144 chunks/s |
-| Backport family mods | 297 of 799 | 16 | 121 chunks/s | 141 chunks/s |
-| RLCraft Dregora | 390 of 799 | 63 | 49 chunks/s | 63 chunks/s |
+| Modpack | Lag spikes without | With Multi-Core | Fewer |
+|---|---|---|---|
+| Vanilla 1.12.2 | 289 | 13 | 96% |
+| Backport family mods | 297 | 16 | 95% |
+| RLCraft Dregora (234 mod jars) | 390 | 63 | 84% |
+
+In Dregora, the heaviest pack tested:
+
+- The median tick drops from 41 ms to 15 ms.
+- The worst 1% of ticks drop from 2.4 seconds to 0.5 seconds.
+- Pregenerating a world is 29% faster: 63 chunks/s instead of 49.
+
+| Pregen speed | Without | With Multi-Core | Change |
+|---|---|---|---|
+| Vanilla 1.12.2 | 140 chunks/s | 144 chunks/s | +3% |
+| Backport family mods | 121 chunks/s | 141 chunks/s | +17% |
+| RLCraft Dregora | 49 chunks/s | 63 chunks/s | +29% |
+
+How it was measured: a dedicated Cleanroom 0.7.18 server on Java 25 with 8 GB, view distance 16, a fresh world
+each time. 1,089 chunks are pregenerated, then one player flies 40 seconds at 33 blocks/s (799 ticks). Every
+number is the mean of three runs, with and without the mod on the same machine. The backport and Dregora runs
+also had `population.skipUngeneratedNotify=true`, which is off by default.
 
 ## Settings
 
