@@ -33,7 +33,6 @@ public final class LightStats {
 
     private static final Map<String, Row> ROWS = new HashMap<>();
     private static final Map<String, Long> READERS = new HashMap<>();
-    private static final StackWalker WALKER = StackWalker.getInstance();
     private static Thread serverThread;
     private static long otherThreads;
     private static Field queues;
@@ -141,12 +140,12 @@ public final class LightStats {
 
     /** {caller category, reader for light reads (or null)}. */
     private static String[] caller() {
-        return WALKER.walk(frames -> {
+        return Stacks.walk(frames -> {
             String category = null;
             String reader = null;
             boolean worldgen = false;
             boolean lightRead = false;
-            for (StackWalker.StackFrame f : (Iterable<StackWalker.StackFrame>) frames.limit(64)::iterator) {
+            for (StackTraceElement f : (Iterable<StackTraceElement>) frames.limit(64)::iterator) {
                 String c = f.getClassName();
                 String m = f.getMethodName();
                 if (c.startsWith("dev.redstudio.alfheim.lighting") || c.startsWith("com.exiledradio.multicore.debug")

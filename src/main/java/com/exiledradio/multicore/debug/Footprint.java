@@ -138,7 +138,7 @@ public final class Footprint {
         Area a = area();
         StringBuilder b = new StringBuilder("FOOTPRINT far ").append(kind).append(' ').append(pos)
                 .append(" from chunk ").append(a.x0 >> 4).append(',').append(a.z0 >> 4);
-        WALKER.forEach(f -> {
+        Stacks.forEach(f -> {
             if (b.length() < 4000) {
                 b.append(" <- ").append(f.getClassName()).append('.').append(f.getMethodName()).append(':')
                         .append(f.getLineNumber());
@@ -209,7 +209,6 @@ public final class Footprint {
         }
     }
 
-    private static final StackWalker WALKER = StackWalker.getInstance();
 
     /**
      * The innermost frame that is not Minecraft, Forge, Java or a pass-through hook: the mod code that made the
@@ -217,7 +216,7 @@ public final class Footprint {
      * every access outside the area.
      */
     private static String owner() {
-        return WALKER.walk(frames -> frames.limit(96).map(StackWalker.StackFrame::getClassName)
+        return Stacks.walk(frames -> frames.limit(96).map(StackTraceElement::getClassName)
                 .filter(c -> !pass(c)).findFirst().orElse("minecraft"));
     }
 

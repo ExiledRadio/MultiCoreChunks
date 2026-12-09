@@ -14,8 +14,12 @@ reaches the horizon. Click the picture for the 15 second video.
 
 ## Requirements
 
-- Minecraft 1.12.2 on [Cleanroom](https://github.com/CleanroomMC/Cleanroom) 0.7.16 or newer (tested on 0.7.18)
-- Java 25
+Minecraft 1.12.2 on either loader. The same jar works on both.
+
+- **Forge** 14.23.5.2847 or newer, with [MixinBooter](https://www.curseforge.com/minecraft/mc-mods/mixin-booter)
+  (tested on Forge 2847 and 2860 with MixinBooter 11.18 and 12.5), Java 8
+- **[Cleanroom](https://github.com/CleanroomMC/Cleanroom)** 0.7.16 or newer (tested on 0.7.18), which has
+  MixinBooter built in
 
 It works in singleplayer and on servers. Players joining a server don't need it.
 
@@ -90,7 +94,8 @@ Open an issue with your `logs/latest.log`, your `config/multicore.properties`, a
 
 ## Building
 
-Java 25 in `JAVA_HOME`, then `./gradlew build`. The compat modules compile against two jars that aren't in the
+Java 25 in `JAVA_HOME`, then `./gradlew build --no-configuration-cache`. The build targets Java 8 bytecode so the jar also runs on Forge.
+The compat modules compile against two jars that aren't in the
 repo: Update Aquatic Backport 1.3.1 and Open Terrain Generator 1.12.2 v9.7, copied into `libs-compile/`.
 
 ## License

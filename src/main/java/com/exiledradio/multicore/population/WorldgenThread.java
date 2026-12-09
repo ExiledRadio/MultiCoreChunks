@@ -5,6 +5,7 @@
 
 package com.exiledradio.multicore.population;
 
+import com.exiledradio.multicore.debug.Stacks;
 import com.exiledradio.multicore.Log;
 import com.exiledradio.multicore.MultiCoreConfig;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -260,7 +261,7 @@ public final class WorldgenThread {
         g.exclusive = true;
         SAFE_POINTS.increment();
         SAFE_WAIT_NANOS.add(waited);
-        String site = StackWalker.getInstance().walk(s -> s.map(f -> f.getClassName() + "." + f.getMethodName())
+        String site = Stacks.walk(s -> s.map(f -> f.getClassName() + "." + f.getMethodName())
                 .filter(c -> !c.startsWith("java.") && !c.startsWith("jdk.") && !c.startsWith("net.minecraft.")
                         && !c.startsWith("net.minecraftforge.") && !c.startsWith("com.exiledradio.multicore."))
                 .findFirst().orElse("?"));
@@ -461,7 +462,7 @@ public final class WorldgenThread {
     private static final Map<String, long[]> SERVER_SITES = new java.util.HashMap<>();
 
     private static void serverWaitSite(String why, long nanos) {
-        String site = StackWalker.getInstance().walk(st -> st.map(f -> f.getClassName() + "." + f.getMethodName())
+        String site = Stacks.walk(st -> st.map(f -> f.getClassName() + "." + f.getMethodName())
                 .filter(c -> !c.startsWith("java.") && !c.startsWith("jdk.") && !c.startsWith("com.exiledradio.multicore.")
                         && !c.contains("$multicore$") && !c.startsWith("net.minecraft.world.World.")
                         && !c.startsWith("net.minecraft.world.chunk.Chunk.") && !c.startsWith("net.minecraft.world.gen.ChunkProviderServer."))

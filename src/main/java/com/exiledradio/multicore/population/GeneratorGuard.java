@@ -1,5 +1,6 @@
 package com.exiledradio.multicore.population;
 
+import com.exiledradio.multicore.debug.Stacks;
 import com.exiledradio.multicore.Log;
 import com.exiledradio.multicore.MultiCoreConfig;
 import net.minecraft.block.Block;
@@ -599,7 +600,7 @@ public final class GeneratorGuard {
             return;
         }
         if (g.escapedBy == null && g.job) {
-            String site = StackWalker.getInstance().walk(s -> s.map(f -> f.getClassName() + "." + f.getMethodName())
+            String site = Stacks.walk(s -> s.map(f -> f.getClassName() + "." + f.getMethodName())
                     .filter(c -> !c.startsWith("java.") && !c.startsWith("jdk.") && !c.startsWith("net.minecraft.")
                             && !c.startsWith("com.exiledradio.multicore."))
                     .findFirst().orElse("?"));
@@ -609,7 +610,7 @@ public final class GeneratorGuard {
             g.escapedBy = why;
             if (g.stat != null && g.stat.logged++ < 2) {
                 StringBuilder b = new StringBuilder("Multi-Core guard: ").append(g.name).append(' ').append(why);
-                StackWalker.getInstance().forEach(f -> {
+                Stacks.forEach(f -> {
                     String c = f.getClassName();
                     if (b.length() < 2500 && !c.startsWith("java.") && !c.startsWith("com.exiledradio.multicore.")) {
                         b.append(" <- ").append(c).append('.').append(f.getMethodName()).append(':').append(f.getLineNumber());

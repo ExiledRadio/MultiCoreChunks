@@ -22,7 +22,6 @@ import net.minecraft.world.World;
  */
 public final class WriteChecker {
 
-    private static final StackWalker WALKER = StackWalker.getInstance();
     private static final Map<String, AtomicLong> SEEN = new ConcurrentHashMap<>();
     private static final AtomicLong TOTAL = new AtomicLong();
 
@@ -65,7 +64,7 @@ public final class WriteChecker {
      * downloader pool).
      */
     private static String caller() {
-        Optional<String> f = WALKER.walk(s -> s
+        Optional<String> f = Stacks.walk(s -> s
                 .map(fr -> fr.getClassName() + "." + fr.getMethodName())
                 .filter(n -> !n.startsWith("net.minecraft.world.World.") && !n.startsWith("net.minecraft.world.WorldServer.")
                         && !n.startsWith("net.minecraft.world.gen.ChunkProviderServer.")

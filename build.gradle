@@ -1,3 +1,13 @@
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        // For the mixin annotation rewrite below.
+        classpath 'org.ow2.asm:asm-tree:9.7.1'
+    }
+}
+
 plugins {
     id 'java'
     id 'com.cleanroommc.cleanroomgradle'
@@ -141,4 +151,55 @@ tasks.withType(JavaExec).configureEach {
 tasks.register('printCp') {
     def cp = configurations.compileClasspath
     doLast { cp.files.each { println "CP " + it } }
+}
+
+// Forge 1.12.2 runs on Java 8: the release jar must be Java 8 bytecode using only Java 8 APIs,
+// so the same jar loads on Forge 14.23.5 (with MixinBooter) and on Cleanroom.
+tasks.withType(JavaCompile).configureEach {
+    options.release = 8
+}
+// The Cleanroom userdev jar is published for Java 25; release 8 would otherwise refuse to resolve it.
+java { disableAutoTargetJvm() }
+
+// One jar for Forge and Cleanroom. Cleanroom's Mixin (CleanMix) and MixinBooter 12+ declare @Redirect and
+// @ModifyVariable `at` and `slice` as arrays; MixinBooter 11 and older (and the MixinExtras it bundles) declare
+// them as single values and crash on an array. Both newer readers accept a single value, so after compiling,
+// every one-element array there is written back as the single value. More than one element fails the build.
+tasks.named('compileJava') {
+    def classesDir = destinationDirectory
+    doLast {
+        def targets = ['Lorg/spongepowered/asm/mixin/injection/Redirect;',
+                       'Lorg/spongepowered/asm/mixin/injection/ModifyVariable;']
+        int rewritten = 0
+        classesDir.get().asFile.eachFileRecurse { File f ->
+            if (!f.name.endsWith('.class')) {
+                return
+            }
+            def node = new org.objectweb.asm.tree.ClassNode()
+            new org.objectweb.asm.ClassReader(f.bytes).accept(node, 0)
+            boolean changed = false
+            node.methods.each { m ->
+                ((m.visibleAnnotations ?: []) + (m.invisibleAnnotations ?: [])).findAll { it.desc in targets && it.values }.each { a ->
+                    for (int i = 0; i < a.values.size(); i += 2) {
+                        def key = a.values[i]
+                        def value = a.values[i + 1]
+                        if ((key == 'at' || key == 'slice') && value instanceof List) {
+                            if (value.size() != 1) {
+                                throw new GradleException("${node.name}.${m.name}: ${key} has ${value.size()} entries; MixinBooter 11 reads one")
+                            }
+                            a.values[i + 1] = value[0]
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                def w = new org.objectweb.asm.ClassWriter(0)
+                node.accept(w)
+                f.bytes = w.toByteArray()
+                rewritten++
+            }
+        }
+        logger.lifecycle("Mixin annotations: rewrote ${rewritten} classes to single at/slice values")
+    }
 }

@@ -360,22 +360,10 @@ public final class TerrainPipeline<G extends IChunkGenerator> {
 
     /** Instances without a constructor call. */
     static final class Allocation {
-        private static final sun.misc.Unsafe UNSAFE;
-
-        static {
-            try {
-                Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-                f.setAccessible(true);
-                UNSAFE = (sun.misc.Unsafe) f.get(null);
-            } catch (ReflectiveOperationException e) {
-                throw new ExceptionInInitializerError(e);
-            }
-        }
-
         @SuppressWarnings("unchecked")
         static <T> T allocate(Class<T> type) {
             try {
-                return (T) UNSAFE.allocateInstance(type);
+                return (T) UnsafeAccess.allocateInstance(type);
             } catch (InstantiationException e) {
                 throw new IllegalStateException(e);
             }

@@ -18,25 +18,13 @@ import java.util.function.Predicate;
  */
 public final class ObjectCopies {
 
-    private static final sun.misc.Unsafe UNSAFE;
-
-    static {
-        try {
-            Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
-            f.setAccessible(true);
-            UNSAFE = (sun.misc.Unsafe) f.get(null);
-        } catch (ReflectiveOperationException e) {
-            throw new ExceptionInInitializerError(e);
-        }
-    }
-
     private ObjectCopies() {
     }
 
     @SuppressWarnings("unchecked")
     public static <T> T allocate(Class<T> type) {
         try {
-            return (T) UNSAFE.allocateInstance(type);
+            return (T) UnsafeAccess.allocateInstance(type);
         } catch (InstantiationException e) {
             throw new IllegalStateException(e);
         }
@@ -82,27 +70,7 @@ public final class ObjectCopies {
                 if (Modifier.isStatic(f.getModifiers())) {
                     continue;
                 }
-                long off = UNSAFE.objectFieldOffset(f);
-                Class<?> t = f.getType();
-                if (t == int.class) {
-                    UNSAFE.putInt(c, off, UNSAFE.getInt(o, off));
-                } else if (t == long.class) {
-                    UNSAFE.putLong(c, off, UNSAFE.getLong(o, off));
-                } else if (t == boolean.class) {
-                    UNSAFE.putBoolean(c, off, UNSAFE.getBoolean(o, off));
-                } else if (t == double.class) {
-                    UNSAFE.putDouble(c, off, UNSAFE.getDouble(o, off));
-                } else if (t == float.class) {
-                    UNSAFE.putFloat(c, off, UNSAFE.getFloat(o, off));
-                } else if (t == short.class) {
-                    UNSAFE.putShort(c, off, UNSAFE.getShort(o, off));
-                } else if (t == byte.class) {
-                    UNSAFE.putByte(c, off, UNSAFE.getByte(o, off));
-                } else if (t == char.class) {
-                    UNSAFE.putChar(c, off, UNSAFE.getChar(o, off));
-                } else {
-                    UNSAFE.putObject(c, off, copy(UNSAFE.getObject(o, off), copyType, done));
-                }
+                UnsafeAccess.copyField(f, o, c, v -> copy(v, copyType, done));
             }
         }
         return c;
