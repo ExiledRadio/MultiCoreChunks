@@ -7,7 +7,7 @@ plugins {
 group = root_package
 
 base {
-    archivesName = mod_id
+    archivesName = 'MultiCoreChunks' // release jars: MultiCoreChunks-<version>.jar (the dev branch keeps multicore-*)
 }
 
 def accessTransformerNames = access_transformers.tokenize()
