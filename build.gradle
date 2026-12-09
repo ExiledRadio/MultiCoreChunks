@@ -1,0 +1,144 @@
+plugins {
+    id 'java'
+    id 'com.cleanroommc.cleanroomgradle'
+    id 'com.cleanroommc.conventions' version '1.4.0'
+}
+
+group = root_package
+
+base {
+    archivesName = mod_id
+}
+
+def accessTransformerNames = access_transformers.tokenize()
+def dependOnHei = depend_on_hei.toBoolean()
+def heiDependency = { dependOnHei ? it.requires('had-enough-items') : it.optional('had-enough-items') }
+
+conventions {
+    if (mod_authors) {
+        author = mod_authors
+    }
+    mods {
+        if (curseforge_project_id) {
+            curseforge {
+                projectId = curseforge_project_id
+                heiDependency(it)
+            }
+        }
+        if (modrinth_project_id) {
+            modrinth {
+                projectId = modrinth_project_id
+                heiDependency(it)
+            }
+        }
+    }
+}
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name 'CurseMaven'
+                url 'https://curse.cleanroommc.com'
+            }
+        }
+        filter {
+            includeGroup 'curse.maven'
+        }
+    }
+    exclusiveContent {
+        forRepository {
+            maven {
+                name 'CleanroomMC'
+                url 'https://maven.cleanroommc.com'
+            }
+        }
+        filter {
+            includeGroup 'mezz'
+        }
+    }
+}
+
+dependencies {
+    // Compat targets, compile only (the mixin processor needs the classes); never shipped.
+    // Update Aquatic Backport 1.3.1, the version the compat adapter was audited at; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/UpdateAquaticBackport-1.3.1.jar')
+    // Open Terrain Generator 1.12.2 v9.7 (MIT), the jar Dregora ships; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/OpenTerrainGenerator-1.12.2-v9.7.jar')
+    // Alfheim 1.6, the jar Dregora ships, for the debug.lightStats mixin; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/Alfheim-1.6.jar')
+    // IvToolkit 1.3.3, Recurrent Complex's library, for population.rcValueCache; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/IvToolkit-1.3.3-1.12.jar')
+    // Quark RotN r1.6-192, the jar Dregora ships, for population.quarkStoneClusters; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/QuarkRotN-r1.6-192.jar')
+    // Quality Tools 1.0.7, for entities.qualityToolsModifiers; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/QualityTools-1.0.7_for_1.12.2.jar')
+    // Potion Core 1.9, for entities.potionCoreHealthTag; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/PotionCore-1.9_for_1.12.2.jar')
+    // Caves & Cliffs Backport 1.4.4 (ours), for the population.guarded hook on its generator loop; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/Backport-CavesAndCliffs-1.4.4-p4.jar')
+    // Ice and Fire 2.0.9 (RLCraft's fork, the jar Dregora ships), for population.iceAndFireCaveNoUpdates; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/IceAndFire-2.0.9.jar')
+    implementation cleanroom.userdev(cleanroom_version) {
+        accessTransformers.from(accessTransformerNames.collect { "src/main/resources/META-INF/$it" })
+    }
+    if (dependOnHei) {
+        implementation 'mezz:jei:4.36.1:dev'
+    } else {
+        runtimeOnly 'mezz:jei:4.36.1:dev'
+    }
+}
+
+cleanroom {
+    runs {
+        client {
+            configure {
+                username = minecraft_username
+                jvmArgs extra_jvm_args.tokenize()
+            }
+        }
+        server {
+            configure {
+                jvmArgs extra_jvm_args.tokenize()
+            }
+        }
+    }
+}
+
+tokenEnvoy {
+    set 'MOD_VERSION', project.version
+    set 'MOD_AUTHORS', mod_authors.tokenize(',')*.trim().join('", "')
+    set file('tokens.properties')
+}
+
+jar {
+    manifest {
+        if (accessTransformerNames) {
+            attributes 'FMLAT': accessTransformerNames.join(' ')
+        }
+        if (coremod_plugin_class) {
+            attributes 'FMLCorePlugin': coremod_plugin_class
+            if (coremod_includes_mod.toBoolean()) {
+                attributes 'FMLCorePluginContainsFMLMod': true, 'ForceLoadAsMod': true
+            }
+        }
+    }
+}
+
+tasks.withType(Checkstyle).configureEach {
+    enabled = enable_checkstyle.toBoolean()
+}
+
+tasks.matching { it.name in ['clearSkiesCheck', 'formatJavaCheck'] }.configureEach {
+    enabled = enable_formatting.toBoolean()
+}
+
+// TODO: fundamental Foundation issue
+tasks.withType(JavaExec).configureEach {
+    systemProperty 'foundation.loadsall', 'true'
+}
+
+tasks.register('printCp') {
+    def cp = configurations.compileClasspath
+    doLast { cp.files.each { println "CP " + it } }
+}

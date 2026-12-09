@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.exiledradio.multicore.mixin.terrain",
+  "refmap": "mixins.multicore.refmap.json",
+  "compatibilityLevel": "JAVA_8",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixins": [
+    "ChunkGeneratorOverworldAccessor",
+    "ChunkGeneratorOverworldMixin",
+    "ChunkGeneratorHellAccessor",
+    "ChunkGeneratorHellMixin",
+    "ChunkGeneratorEndAccessor",
+    "ChunkGeneratorEndMixin",
+    "WorldBiomeProviderMixin",
+    "WorldGetBiomeMixin",
+    "MapGenBaseAccessor"
+  ]
+}
