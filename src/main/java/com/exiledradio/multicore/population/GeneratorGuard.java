@@ -750,6 +750,10 @@ public final class GeneratorGuard {
         if (g.mode == Mode.UNDO) {
             return true;
         }
+        if (com.exiledradio.multicore.compat.cc.CcOreHeights.secondRun(world)) {
+            // C&C's second ore run: its entities are cancelled on joining, which a held entity does only after the run.
+            return true;
+        }
         if (g.job && g.mode == Mode.GUARD && Workers.holdsPopulate()) {
             // As vanilla: in the world at once (later spawning code counts it); the world's entity lists are the
             // lock holder's alone (other jobs' spawns are held).

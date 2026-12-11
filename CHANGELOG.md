@@ -4,6 +4,21 @@
 
 - Runs on Forge 14.23.5 too, with MixinBooter (tested with MixinBooter 11.18 and 12.5). The same jar still runs on Cleanroom.
 - Built for Java 8, so it works on Forge's Java 8.
+- Keeps OptiFine's per-frame chunk update limit again. Lifting it cost 10 to 18 percent of your FPS while flying.
+  `client.optifineChunkUpdateScale` replaces `client.optifineChunkUpdates`.
+- New chunks are sent no faster than your client can take them, as in Minecraft 1.20.2 (`chunks.sendPacing`).
+- Changed chunks right around you are built on the builder threads (`client.threadedNearBuilds`).
+- Faster flying with OptiFine: waiting chunk builds are no longer reshuffled every frame.
+- On Java 8 with its default garbage collector (the CurseForge app on Forge), the game pauses for about 0.15 s every
+  few seconds, with or without this mod. Multi-Core now says so once in chat, with a button that copies the G1 Java
+  arguments and one that hides the message. `client.gcNotice=false` turns it off.
+- Loads in packs that use MixinBootstrap instead of MixinBooter, such as RLCraft 2.9. Its tweaks to other mods are off there for now.
+- The client render backlog log line now needs `debug.stats=true`.
+- Fixed two crashes in Dregora from the worldgen thread: one while another mod read a chunk's tile entities, and an
+  "Index -1 out of bounds" while blocks were being placed.
+- Fixed blocks no longer updating their neighbors after some structures generated (Wild Update's and Tricky Trials'):
+  breaking kelp left the kelp above it floating.
+- Fixed Ice and Fire dragons sleeping inside solid stone with Caves & Cliffs' modded ore heights.
 
 ## 0.1.0-beta
 

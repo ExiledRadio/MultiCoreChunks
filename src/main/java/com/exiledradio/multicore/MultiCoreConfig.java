@@ -80,6 +80,16 @@ public final class MultiCoreConfig {
             "chunks.genBudgetMs: per world and tick, the most server-thread time (ms) spent generating, populating and",
             "  loading the chunks players are waiting for; a chunk that overruns it is paid back by the next ticks, so TPS",
             "  holds while new land fills in more slowly (vanilla: 50 ms per tick, overruns never paid back); 0 = off",
+            "chunks.sendPacing: send each player new chunks no faster than their client reports it can take them in (as",
+            "  1.20.2); nearest first. chunks.sendRateUnreported: chunks per tick for clients without Multi-Core (0 = unpaced)",
+            "client.chunkRateReport: report that rate to the server: the main thread's time per received chunk against",
+            "  client.chunkRateBudgetMs per tick; with client.chunkRateBacklog > 0, lowered while more render sections wait (off)",
+            "client.threadedNearBuilds: build changed render sections near the camera on the builder threads, not inside",
+            "  the frame (as 1.18's threaded chunk builder); blocks the player places or breaks still show at once",
+            "client.gcNotice: on Java 8 with its default garbage collector (pauses of about 0.15 s every few seconds), offer",
+            "  the G1 Java arguments once per launch in chat, with a copy button and a don't-show-again",
+            "client.optifineChunkUpdateScale: with OptiFine, its per-frame chunk update limit times this (1 = its own,",
+            "  0 = no limit; no limit fills nearby chunks sooner but costs about 20% fps while flying)",
             "entities.pathNodeCache: during one path search, remember each position's node type (as 1.14 does) instead of",
             "  reading the mob's whole box of blocks again for every neighbor; same paths",
             "entities.qualityToolsModifiers: with Quality Tools 1.0.7, its every-7-ticks check of each mob's attributes reads",
@@ -112,7 +122,7 @@ public final class MultiCoreConfig {
             "debug.verifyGuarded: run each guarded generator guarded, undo it, run it plainly and compare (tests only)",
             "debug.verifyGuardedControl: with debug.verifyGuarded, the first run is plain too (what still differs is the generator's own)",
             "debug.footprint: during population, record per generator what it touches outside its 2x2 area; table at stop (tests only)",
-            "debug.stats: log Multi-Core counters every 5 minutes",
+            "debug.stats: log Multi-Core counters every 5 minutes (and, on a client, the render backlog every 5 s)",
             "debug.lightStats: with Alfheim, log at stop who made its light engine work and for how long (tests only)",
             "debug.terrainAlwaysThreaded: tests only: shape every chunk through the workers, even without prefetch",
             "debug.verifySave: also encode every saved section the vanilla way and compare (slow, tests only)",
@@ -191,12 +201,28 @@ public final class MultiCoreConfig {
     public static boolean stages;
     public static boolean parallel;
     public static boolean worldgenThread;
-    public static boolean optifineChunkUpdates;
+    /**
+     * client.optifineChunkUpdateScale: OptiFine's per-frame chunk update limit times this (1 = OptiFine's own, 0 = no
+     * limit). Replaces client.optifineChunkUpdates (lifting the limit cost about 20% of client fps while flying).
+     */
+    public static int optifineChunkUpdateScale;
     public static int prebuildNearby;
     /** client.waitForNeighbors: see NeighborWait. */
     public static boolean waitForNeighbors;
     /** client.buildQueueWindow: most render chunks queued for the builders at once (0 off); see NeighborWait. */
     public static int buildQueueWindow;
+    /** chunks.sendPacing: see ChunkSendPacer. */
+    public static boolean sendPacing;
+    /** chunks.sendRateUnreported: chunks per tick for players whose client reports no rate (0 unpaced). */
+    public static double sendRateUnreported;
+    /** client.chunkRateReport, client.chunkRateBudgetMs, client.chunkRateBacklog: see ChunkRateClient. */
+    public static boolean chunkRateReport;
+    public static double chunkRateBudgetMs;
+    public static int chunkRateBacklog;
+    /** client.threadedNearBuilds: see ChunkRateClient. */
+    public static boolean threadedNearBuilds;
+    /** client.gcNotice: see GcNotice. */
+    public static boolean gcNotice;
     public static boolean worldgenThreadGenerators;
     public static boolean worldgenThreadGenerate;
     public static boolean worldgenThreadReadLoaded;
@@ -313,10 +339,18 @@ public final class MultiCoreConfig {
         stages = boolValue(p, "worldgen.stages", true);
         parallel = boolValue(p, "worldgen.parallel", false);
         worldgenThread = boolValue(p, "worldgen.thread", true);
-        optifineChunkUpdates = boolValue(p, "client.optifineChunkUpdates", true);
+        optifineChunkUpdateScale = intValue(p, "client.optifineChunkUpdateScale", 1);
+        boolean droppedOld = p.remove("client.optifineChunkUpdates") != null;
         prebuildNearby = intValue(p, "client.prebuildNearby", 2);
         waitForNeighbors = boolValue(p, "client.waitForNeighbors", false);
         buildQueueWindow = intValue(p, "client.buildQueueWindow", 100);
+        sendPacing = boolValue(p, "chunks.sendPacing", true);
+        sendRateUnreported = intValue(p, "chunks.sendRateUnreported", 0);
+        chunkRateReport = boolValue(p, "client.chunkRateReport", true);
+        chunkRateBudgetMs = intValue(p, "client.chunkRateBudgetMs", 7);
+        chunkRateBacklog = intValue(p, "client.chunkRateBacklog", 0);
+        threadedNearBuilds = boolValue(p, "client.threadedNearBuilds", true);
+        gcNotice = boolValue(p, "client.gcNotice", true);
         worldgenThreadGenerators = boolValue(p, "worldgen.threadGenerators", true);
         worldgenThreadGenerate = boolValue(p, "worldgen.threadGenerate", true);
         worldgenThreadReadLoaded = boolValue(p, "worldgen.threadReadLoaded", true);
@@ -337,7 +371,7 @@ public final class MultiCoreConfig {
         itemRestCache = boolValue(p, "entities.itemRestCache", true);
         verifyItemRestCache = boolValue(p, "debug.verifyItemRestCache", false);
         verifyQualityToolsModifiers = boolValue(p, "debug.verifyQualityToolsModifiers", false);
-        if (p.size() != before || !Files.exists(file)) {
+        if (p.size() != before || droppedOld || !Files.exists(file)) {
             try {
                 Files.createDirectories(file.getParent());
                 try (OutputStream out = Files.newOutputStream(file)) {

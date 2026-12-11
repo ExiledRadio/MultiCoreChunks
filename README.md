@@ -23,6 +23,19 @@ Minecraft 1.12.2 on either loader. The same jar works on both.
 
 It works in singleplayer and on servers. Players joining a server don't need it.
 
+### Forge on Java 8: use G1
+
+Launchers such as the CurseForge app start 1.12.2 on Java 8 with only memory settings, so Java uses its old default
+garbage collector. That stops the game for about 0.15 s every few seconds while you explore, with or without this
+mod. Add these to the profile's Java (JVM) arguments to remove the pauses:
+
+```
+-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M
+```
+
+On that setup the mod offers them once in chat, with a button that copies them. `client.gcNotice=false` turns that off.
+Cleanroom runs on a newer Java that uses G1 already.
+
 ## What it does
 
 - Generates and populates new chunks on a worldgen thread instead of the server thread, including ahead of players.

@@ -12,10 +12,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * client.optifineChunkUpdates: OptiFine's RenderGlobal.updateChunks stops queueing render chunk builds once a frame's
+ * client.optifineChunkUpdateScale: OptiFine's RenderGlobal.updateChunks stops queueing render chunk builds once a frame's
  * weight passes its Chunk Updates setting (about two average chunks per frame at 5). Its build queue is unbounded and
- * nearest-first, so the limit only starves nearby chunks while the player moves. Here the limit is lifted: every dirty
- * chunk is queued, as vanilla does, and the queue's distance order decides what is built first. Without OptiFine the
+ * nearest-first, so the limit starves nearby chunks while the player moves; lifting it (every dirty chunk queued, as
+ * vanilla does) costs fps, as every extra build is uploaded on the main thread. Here it is scaled (see ChunkUpdates). Without OptiFine the
  * call is not there and nothing applies.
  */
 @Mixin(RenderGlobal.class)

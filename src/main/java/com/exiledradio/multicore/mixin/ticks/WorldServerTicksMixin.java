@@ -60,8 +60,14 @@ public abstract class WorldServerTicksMixin {
             return;
         }
         WorldServerTicksAccessor self = (WorldServerTicksAccessor) this;
+        // Off the server thread (a generator on the worldgen thread, at an implicit safe point: the server is frozen,
+        // maybe in the middle of tickUpdates walking the this-tick list) the this-tick list is read, never cut: a cut
+        // there is a ConcurrentModificationException when the server goes on (crashed Dregora). Those few ticks then
+        // run as scheduled. Such a call always takes this path, whatever the box.
+        net.minecraft.server.MinecraftServer server = ((WorldServer) (Object) this).getMinecraftServer();
+        boolean offServer = server != null && !server.isCallingFromMinecraftThread();
         if (multicore$verifying || !(self.multicore$ticks() instanceof IndexedTickSet)
-                || IndexedTickSet.chunksSpanned(box.minX, box.maxX, box.minZ, box.maxZ) > MULTICORE_MAX_CHUNKS) {
+                || (!offServer && IndexedTickSet.chunksSpanned(box.minX, box.maxX, box.minZ, box.maxZ) > MULTICORE_MAX_CHUNKS)) {
             FastTicks.scanned();
             return;
         }
@@ -94,7 +100,7 @@ public abstract class WorldServerTicksMixin {
             int x = e.position.getX();
             int z = e.position.getZ();
             if (x >= box.minX && x < box.maxX && z >= box.minZ && z < box.maxZ) {
-                if (remove) {
+                if (remove && !offServer) {
                     it.remove();
                 }
                 if (list == null) {

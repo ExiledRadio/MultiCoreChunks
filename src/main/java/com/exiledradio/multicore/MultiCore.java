@@ -43,13 +43,30 @@ public class MultiCore {
     public void preInit(FMLPreInitializationEvent event) {
         MultiCoreConfig.load();
         MinecraftForge.EVENT_BUS.register(this);
+        com.exiledradio.multicore.send.ChunkSendPacer.init();
+        CompatMixins.runPending();
         if (event.getSide().isClient()) {
-            // Debug: the client's render chunk backlog (by name: a client-only class).
+            // Debug (debug.stats): the client's render chunk backlog every 5 s (by name: a client-only class).
+            if (MultiCoreConfig.stats) {
+                try {
+                    MinecraftForge.EVENT_BUS.register(Class.forName("com.exiledradio.multicore.debug.ClientRenderBacklog")
+                            .getDeclaredConstructor().newInstance());
+                } catch (ReflectiveOperationException e) {
+                    LOGGER.warn("Multi-Core client render backlog: not registered ({})", e.toString());
+                }
+            }
+            // client.gcNotice (client-only class, by name).
             try {
-                MinecraftForge.EVENT_BUS.register(Class.forName("com.exiledradio.multicore.debug.ClientRenderBacklog")
+                Class.forName("com.exiledradio.multicore.client.GcNotice").getMethod("register").invoke(null);
+            } catch (ReflectiveOperationException e) {
+                LOGGER.warn("Multi-Core G1 notice: not registered ({})", e.toString());
+            }
+            // chunks.sendPacing's client half and client.threadedNearBuilds (client-only class, by name).
+            try {
+                MinecraftForge.EVENT_BUS.register(Class.forName("com.exiledradio.multicore.client.ChunkRateClient")
                         .getDeclaredConstructor().newInstance());
             } catch (ReflectiveOperationException e) {
-                LOGGER.warn("Multi-Core client render backlog: not registered ({})", e.toString());
+                LOGGER.warn("Multi-Core chunk rate client: not registered ({})", e.toString());
             }
         }
         if (MultiCoreConfig.chunkLoading) {
@@ -127,6 +144,9 @@ public class MultiCore {
             if (MultiCoreConfig.worldgenThread) {
                 LOGGER.info("Multi-Core at stop: {}", com.exiledradio.multicore.population.WorldgenThread.stats());
             }
+        }
+        if (MultiCoreConfig.sendPacing) {
+            LOGGER.info("Multi-Core at stop: {}", com.exiledradio.multicore.send.ChunkSendPacer.stats());
         }
         if (MultiCoreConfig.genAhead) {
             LOGGER.info("Multi-Core at stop: {}", com.exiledradio.multicore.genahead.GenAhead.stats());

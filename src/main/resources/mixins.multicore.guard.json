@@ -5,5 +5,5 @@
   "refmap": "mixins.multicore.refmap.json",
   "compatibilityLevel": "JAVA_8",
   "injectors": { "defaultRequire": 1 },
-  "mixins": ["WorldGuardMixin", "WorldImmediateAccessor", "WorldServerGuardMixin", "ChunkProviderGuardMixin", "GameRegistryGuardMixin", "NeighborNotifyGuardMixin"]
+  "mixins": ["WorldGuardMixin", "ChunkTileMapAccessor", "ChunkTileMapMixin", "WorldImmediateAccessor", "WorldServerGuardMixin", "ChunkProviderGuardMixin", "GameRegistryGuardMixin", "NeighborNotifyGuardMixin"]
 }

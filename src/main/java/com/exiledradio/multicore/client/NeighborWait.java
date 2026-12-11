@@ -40,6 +40,11 @@ public final class NeighborWait {
     private static java.lang.reflect.Field queueField;
     private static boolean queueFailed;
 
+    /** The dispatcher's build queue size, or -1 (ChunkRateClient's backlog too). */
+    public static int queueSizeOf(Object dispatcher) {
+        return queueSize(dispatcher);
+    }
+
     /** The dispatcher's build queue size, or -1. */
     private static int queueSize(Object dispatcher) {
         if (dispatcher == null || queueFailed) {
@@ -78,7 +83,8 @@ public final class NeighborWait {
 
     /** updateChunks HEAD: takes the render chunks that should wait out of chunksToUpdate. */
     public static void hold(RenderGlobal rg) {
-        if ((!MultiCoreConfig.waitForNeighbors && MultiCoreConfig.buildQueueWindow <= 0) || !NearbyPrebuild.usable()) {
+        int window = ChunkUpdates.optiFineLimits() ? 0 : MultiCoreConfig.buildQueueWindow;
+        if ((!MultiCoreConfig.waitForNeighbors && window <= 0) || !NearbyPrebuild.usable()) {
             return;
         }
         RenderGlobalAccessor a = (RenderGlobalAccessor) rg;
@@ -93,7 +99,6 @@ public final class NeighborWait {
         int pcz = ((int) Math.floor(cam.posZ)) >> 4;
         long now = System.nanoTime();
         int room = Integer.MAX_VALUE;
-        int window = MultiCoreConfig.buildQueueWindow;
         if (window > 0) {
             int queued = queueSize(a.multicore$renderDispatcher());
             if (queued >= 0) {

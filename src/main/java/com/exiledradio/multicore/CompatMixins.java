@@ -1,0 +1,118 @@
+/*
+ * Copyright (c) 2026 ExiledRadio
+ * SPDX-License-Identifier: LGPL-2.1-only
+ */
+
+package com.exiledradio.multicore;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Mixins on other mods' classes, each only for a mod version it was checked against. Free of MixinBooter and FML
+ * Loader types so MultiCorePlugin can use it at coremod time (MixinBootstrap packs, versions read from the mods'
+ * mcmod.info) as well as MultiCoreLateMixins under MixinBooter (versions from FML). The setup each mixin needs runs
+ * later, in preInit for the coremod path, because it loads Minecraft and mod classes.
+ */
+public final class CompatMixins {
+
+    /** The installed mods: lower-case modid to version. */
+    public interface Mods {
+        boolean has(String modid);
+
+        String version(String modid);
+    }
+
+    private static final List<Runnable> PENDING = new ArrayList<>();
+
+    private CompatMixins() {
+    }
+
+    /** The configs to register; the setup they need goes into inits. */
+    public static List<String> select(Mods mods, List<Runnable> inits) {
+        List<String> configs = new ArrayList<>();
+        if (MultiCoreConfig.guarded && mods.has("cavesandcliffsbackport")) {
+            configs.add("mixins.multicore.compat.ccguard.json");
+        }
+        if (MultiCoreConfig.terrain && mods.has("updateaquaticbackport")) {
+            configs.add("mixins.multicore.compat.uab.json");
+        }
+        if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
+            configs.add("mixins.multicore.compat.otg.json");
+        }
+        if (MultiCoreConfig.lightStats && mods.has("alfheim")) {
+            configs.add("mixins.multicore.compat.alfheim.json");
+        }
+        if (MultiCoreConfig.rcValueCache && mods.has("reccomplex")) {
+            // The mixin's target is IvToolkit's; checked against 1.3.3 only.
+            String version = mods.has("ivtoolkit") ? mods.version("ivtoolkit") : "none";
+            if (version.startsWith("1.3.3")) {
+                configs.add("mixins.multicore.compat.reccomplex.json");
+                Log.LOGGER.info("Multi-Core: Recurrent Complex value cache on (IvToolkit {})", version);
+                inits.add(() -> com.exiledradio.multicore.compat.reccomplex.RcValueCache.init(MultiCoreConfig.verifyRcValueCache));
+                inits.add(() -> com.exiledradio.multicore.compat.reccomplex.RcFieldCells.init(MultiCoreConfig.rcFieldCells, MultiCoreConfig.verifyRcFieldCells));
+            } else {
+                Log.LOGGER.info("Multi-Core: Recurrent Complex value cache off: IvToolkit {} not checked", version);
+            }
+        }
+        if (MultiCoreConfig.quarkStoneClusters && mods.has("quark")) {
+            // Checked builds: Vazkii's last 1.12.2 release (r1.6-179) and Quark RotN r1.6-192 (Dregora's), 193, 194. The
+            // stone cluster code (StoneInfoBasedGenerator, forEachChunkBlock, StoneInfo) is the same bytecode in all.
+            String version = mods.version("quark");
+            if (java.util.Arrays.asList("r1.6-179", "r1.6-192", "r1.6-193", "r1.6-194").contains(version)) {
+                configs.add("mixins.multicore.compat.quark.json");
+                Log.LOGGER.info("Multi-Core: Quark stone clusters box loop on (Quark {})", version);
+                inits.add(() -> com.exiledradio.multicore.compat.quark.QuarkStoneClusters.init(MultiCoreConfig.verifyQuarkStoneClusters));
+            } else {
+                Log.LOGGER.info("Multi-Core: Quark stone clusters box loop off: Quark {} not checked", version);
+            }
+        }
+        if (MultiCoreConfig.qualityToolsModifiers && mods.has("qualitytools")) {
+            String version = mods.version("qualitytools");
+            if ("1.0.7_for_1.12.2".equals(version)) {
+                configs.add("mixins.multicore.compat.qualitytools.json");
+                inits.add(() -> com.exiledradio.multicore.compat.qualitytools.QualityToolsModifiers.verify = MultiCoreConfig.verifyQualityToolsModifiers);
+                Log.LOGGER.info("Multi-Core: Quality Tools modifier lookup on (Quality Tools {})", version);
+            } else {
+                Log.LOGGER.info("Multi-Core: Quality Tools modifier lookup off: Quality Tools {} not checked", version);
+            }
+        }
+        if (MultiCoreConfig.iceAndFireCaveNoUpdates && mods.has("iceandfire")) {
+            // Checked against Ice and Fire 2.0.9 (RLCraft's fork, Dregora's): WorldGenDragonCave's generate, setOres
+            // and setGoldPile place every block with flag 3.
+            String version = mods.version("iceandfire");
+            if ("2.0.9".equals(version)) {
+                configs.add("mixins.multicore.compat.iceandfire.json");
+                Log.LOGGER.info("Multi-Core: Ice and Fire dragon caves placed without neighbor updates (Ice and Fire {})", version);
+            } else {
+                Log.LOGGER.info("Multi-Core: Ice and Fire dragon cave updates kept: Ice and Fire {} not checked", version);
+            }
+        }
+        if (MultiCoreConfig.potionCoreHealthTag && mods.has("potioncore")) {
+            String version = mods.version("potioncore");
+            if ("1.9_for_1.12.2".equals(version)) {
+                configs.add("mixins.multicore.compat.potioncore.json");
+                Log.LOGGER.info("Multi-Core: Potion Core health tag write skip on (Potion Core {})", version);
+            } else {
+                Log.LOGGER.info("Multi-Core: Potion Core health tag write skip off: Potion Core {} not checked", version);
+            }
+        }
+        if (!configs.isEmpty()) {
+            Log.LOGGER.info("Multi-Core late mixin configs: {}", configs);
+        }
+        return configs;
+    }
+
+    /** Coremod path: the setup waits for preInit. */
+    static synchronized void defer(List<Runnable> inits) {
+        PENDING.addAll(inits);
+    }
+
+    /** From preInit. */
+    static synchronized void runPending() {
+        for (Runnable r : PENDING) {
+            r.run();
+        }
+        PENDING.clear();
+    }
+}

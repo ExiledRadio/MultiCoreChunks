@@ -201,5 +201,16 @@ tasks.named('compileJava') {
             }
         }
         logger.lifecycle("Mixin annotations: rewrote ${rewritten} classes to single at/slice values")
+        // The annotation processor writes Mixin 0.8.3+ selector quantifiers into the refmap (field_72999_e{,1}:Z).
+        // The Mixin 0.8 that MixinBootstrap packs (RLCraft 2.9's MixinCompat) reads "{,1}" as part of the name and
+        // finds nothing. A name without a quantifier means the same to every Mixin version, so strip them.
+        classesDir.get().asFile.eachFileMatch(~/.*refmap\.json/) { File f ->
+            def text = f.getText('UTF-8')
+            def stripped = text.replaceAll(/\{[0-9]*,?[0-9]*\}/, '')
+            if (stripped != text) {
+                f.setText(stripped, 'UTF-8')
+                logger.lifecycle("Mixin refmap: stripped selector quantifiers from ${f.name}")
+            }
+        }
     }
 }

@@ -9,21 +9,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import zone.rong.mixinbooter.IEarlyMixinLoader;
-
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin;
 
 /**
- * Coremod entry: picks the mixin configs of the features that are switched on. Every target is vanilla or Forge,
- * so early registration is right (other mods' classes would need ILateMixinLoader).
+ * Coremod entry: picks the mixin configs of the features that are switched on and registers them in injectData,
+ * once every coremod is constructed. Every target is vanilla or Forge, so early registration is right (other mods'
+ * classes go through MultiCoreLateMixins). Registering directly, not as a MixinBooter IEarlyMixinLoader, keeps this
+ * class free of MixinBooter types: the same jar then loads with MixinBooter, Cleanroom's built-in MixinBooter, or
+ * the older MixinBootstrap/MixinCompat that packs such as RLCraft 2.9 ship (where MixinBooter breaks Phosphor).
  */
 @IFMLLoadingPlugin.Name("Multi-Core")
 @IFMLLoadingPlugin.MCVersion("1.12.2")
 @IFMLLoadingPlugin.SortingIndex(1001)
-public class MultiCorePlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
+public class MultiCorePlugin implements IFMLLoadingPlugin {
 
-    @Override
-    public List<String> getMixinConfigs() {
+    /** The early configs of the features that are on. */
+    public static List<String> getMixinConfigs() {
         MultiCoreConfig.load();
         List<String> configs = new ArrayList<>();
         if (MultiCoreConfig.chunkLoading) {
@@ -54,10 +55,14 @@ public class MultiCorePlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
         if (wg) {
             configs.add("mixins.multicore.workers.json");
         }
-        if (MultiCoreConfig.optifineChunkUpdates || MultiCoreConfig.prebuildNearby > 0
+        if (MultiCoreConfig.optifineChunkUpdateScale != 1 || MultiCoreConfig.prebuildNearby > 0
                 || MultiCoreConfig.waitForNeighbors
-                || MultiCoreConfig.buildQueueWindow > 0) {
+                || MultiCoreConfig.buildQueueWindow > 0 || MultiCoreConfig.chunkRateReport
+                || MultiCoreConfig.threadedNearBuilds) {
             configs.add("mixins.multicore.client.json");
+        }
+        if (MultiCoreConfig.sendPacing) {
+            configs.add("mixins.multicore.send.json");
         }
         if (MultiCoreConfig.beaconFix) {
             configs.add("mixins.multicore.fixes.json");
@@ -101,7 +106,8 @@ public class MultiCorePlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
 
     @Override
     public String[] getASMTransformerClass() {
-        return new String[0];
+        // Forge's block snapshot capture, per thread off the server's (see SnapshotFields).
+        return new String[] {"com.exiledradio.multicore.asm.SnapshotTransformer"};
     }
 
     @Override
@@ -116,6 +122,84 @@ public class MultiCorePlugin implements IFMLLoadingPlugin, IEarlyMixinLoader {
 
     @Override
     public void injectData(Map<String, Object> data) {
+        if (registered) {
+            return;
+        }
+        registered = true;
+        ClassLoader cl = MultiCorePlugin.class.getClassLoader();
+        if (!present(cl, "org.spongepowered.asm.mixin.Mixins")) {
+            throw new IllegalStateException("Multi-Core Chunks needs Mixin on Forge: install MixinBooter "
+                    + "(https://www.curseforge.com/minecraft/mc-mods/mixin-booter), or use Cleanroom, which has it built in");
+        }
+        boolean booter = present(cl, "zone.rong.mixinbooter.ILateMixinLoader");
+        List<String> configs = getMixinConfigs();
+        // No late loader (MixinBootstrap): mixins into other mods stay off. Registered here, at coremod time, they
+        // made Mixin load their target classes before the mods' jars were on the class path; in RLCraft 2.9.3 Potion
+        // Core's PotionCoreEventHandler then failed to load (RLTweaker read null bytes) and the server stopped.
+        // CompatMixins.select and installedMods stay for a later loader-time registration.
+        for (String config : configs) {
+            org.spongepowered.asm.mixin.Mixins.addConfiguration(config);
+        }
+        Log.LOGGER.info("Multi-Core: mixins registered through {}", booter ? "MixinBooter"
+                : "another Mixin loader (MixinBootstrap?); mixins into other mods are off");
+    }
+
+    /** modid (lower case) to version, from mcmod.info in mods/ and mods/1.12.2/. First one wins. */
+    static CompatMixins.Mods installedMods(java.io.File home) {
+        java.util.Map<String, String> found = new java.util.HashMap<>();
+        java.util.regex.Pattern pair = java.util.regex.Pattern.compile(
+                "\"modid\"\\s*:\\s*\"([^\"]*)\"(?:[^{}]*?\"version\"\\s*:\\s*\"([^\"]*)\")?");
+        for (java.io.File dir : new java.io.File[] {new java.io.File(home, "mods"), new java.io.File(home, "mods/1.12.2")}) {
+            java.io.File[] jars = dir.listFiles((d, n) -> n.endsWith(".jar"));
+            if (jars == null) {
+                continue;
+            }
+            for (java.io.File jar : jars) {
+                try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(jar)) {
+                    java.util.zip.ZipEntry e = z.getEntry("mcmod.info");
+                    if (e == null) {
+                        continue;
+                    }
+                    String text;
+                    try (java.io.InputStream in = z.getInputStream(e)) {
+                        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        for (int n; (n = in.read(buf)) > 0;) {
+                            out.write(buf, 0, n);
+                        }
+                        text = new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                    java.util.regex.Matcher m = pair.matcher(text);
+                    while (m.find()) {
+                        found.putIfAbsent(m.group(1).toLowerCase(java.util.Locale.ROOT), m.group(2) == null ? "none" : m.group(2));
+                    }
+                } catch (java.io.IOException | RuntimeException ex) {
+                    // not a readable mod jar
+                }
+            }
+        }
+        return new CompatMixins.Mods() {
+            @Override
+            public boolean has(String modid) {
+                return found.containsKey(modid);
+            }
+
+            @Override
+            public String version(String modid) {
+                return found.getOrDefault(modid, "none");
+            }
+        };
+    }
+
+    private static boolean registered;
+
+    private static boolean present(ClassLoader cl, String name) {
+        try {
+            Class.forName(name, false, cl);
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
     }
 
     @Override
