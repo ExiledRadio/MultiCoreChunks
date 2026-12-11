@@ -89,6 +89,8 @@ dependencies {
     compileOnly files('libs-compile/Backport-CavesAndCliffs-1.4.4-p4.jar')
     // Ice and Fire 2.0.9 (RLCraft's fork, the jar Dregora ships), for population.iceAndFireCaveNoUpdates; copy it into libs-compile/ to build.
     compileOnly files('libs-compile/IceAndFire-2.0.9.jar')
+    // Backport Core 1.8.1 (ours), for the DeferredPlacement thread guard; copy it into libs-compile/ to build.
+    compileOnly files('libs-compile/Backport-Core-1.8.1.jar')
     implementation cleanroom.userdev(cleanroom_version) {
         accessTransformers.from(accessTransformerNames.collect { "src/main/resources/META-INF/$it" })
     }

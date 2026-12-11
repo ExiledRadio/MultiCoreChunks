@@ -42,6 +42,10 @@ public final class CompatMixins {
             // required, so a version without the class only logs a warning.
             configs.add("mixins.multicore.compat.uabwater.json");
         }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("backportcore")) {
+            // DeferredPlacement.queue from generators off the server thread (Core 1.8.1 and older queue without a lock).
+            configs.add("mixins.multicore.compat.coredeferred.json");
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }
