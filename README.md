@@ -49,39 +49,61 @@ Cleanroom runs on a newer Java that uses G1 already.
 
 A tick over 50 ms is a lag spike: the server can't keep 20 TPS.
 
-![Lag spikes while flying: 289 to 13 in vanilla, 297 to 16 with the backport mods, 390 to 63 in Dregora](media/lag-spikes.png)
+![Lag spikes while flying: 286 to 15 in vanilla, 303 to 15 with the backport mods, 407 to 31 in Dregora](media/lag-spikes.png)
 
-![Dregora tick times: median 41 to 15 ms, slowest 5% 143 to 66 ms, slowest 1% 2.4 s to 509 ms](media/dregora-ticks.png)
+![Dregora tick times: median 53 to 13 ms, slowest 5% 155 to 37 ms, slowest 1% 2.5 s to 524 ms](media/dregora-ticks.png)
 
-![Pregen speed: vanilla 140 to 144, backport mods 121 to 141, Dregora 49 to 63 chunks per second](media/pregen.png)
+![Pregen speed: vanilla 141 to 149, backport mods 114 to 135, Dregora 47 to 59 chunks per second](media/pregen.png)
+
+On the client, Multi-Core fills in new terrain sooner. It doesn't raise the frame rate.
+
+![Missing terrain while flying: Cleanroom 153 to 128, Forge 106 to 85 columns per frame](media/client-holes.png)
+
+![FPS while flying: Cleanroom 161 to 155, Forge 166 to 166](media/client-fps.png)
+
+![1% low FPS while flying: Cleanroom 52 to 48, Forge 28 to 28](media/client-lows.png)
+
+![Memory while flying: Cleanroom 2.7 to 2.8 GB, Forge 2.0 to 2.2 GB](media/client-memory.png)
 
 <details>
 <summary>The numbers as tables</summary>
 
 | Lag spikes (ticks over 50 ms) | Without | With Multi-Core | Change |
 |---|---|---|---|
-| Vanilla 1.12.2 | 289 | 13 | -96% |
-| Backport family mods | 297 | 16 | -95% |
-| RLCraft Dregora (234 mod jars) | 390 | 63 | -84% |
+| Vanilla 1.12.2 | 286 | 15 | -95% |
+| Backport family mods | 303 | 15 | -95% |
+| RLCraft Dregora (234 mod jars) | 407 | 31 | -92% |
 
 | Dregora tick time | Without | With Multi-Core | Change |
 |---|---|---|---|
-| Median | 41 ms | 15 ms | -63% |
-| Slowest 5% | 143 ms | 66 ms | -54% |
-| Slowest 1% | 2,388 ms | 509 ms | -79% |
+| Median | 53 ms | 13 ms | -75% |
+| Slowest 5% | 155 ms | 37 ms | -76% |
+| Slowest 1% | 2,542 ms | 524 ms | -79% |
 
 | Pregen speed | Without | With Multi-Core | Change |
 |---|---|---|---|
-| Vanilla 1.12.2 | 140 chunks/s | 144 chunks/s | +3% |
-| Backport family mods | 121 chunks/s | 141 chunks/s | +17% |
-| RLCraft Dregora | 49 chunks/s | 63 chunks/s | +29% |
+| Vanilla 1.12.2 | 141 chunks/s | 149 chunks/s | +6% |
+| Backport family mods | 114 chunks/s | 135 chunks/s | +18% |
+| RLCraft Dregora | 47 chunks/s | 59 chunks/s | +26% |
+
+| Client, flying | Without | With Multi-Core | Change |
+|---|---|---|---|
+| Cleanroom: missing terrain (columns per frame) | 153 | 128 | -16% |
+| Forge: missing terrain (columns per frame) | 106 | 85 | -20% |
+| Cleanroom: average FPS | 161 | 155 | -4% |
+| Forge: average FPS | 166 | 166 | same |
+| Cleanroom: 1% low FPS | 52 | 48 | -8% |
+| Forge: 1% low FPS | 28 | 28 | same |
+| Cleanroom: average heap | 2.7 GB | 2.8 GB | +4% |
+| Forge: average heap | 2.0 GB | 2.2 GB | +10% |
 
 </details>
 
-How it was measured: a dedicated Cleanroom 0.7.18 server on Java 25 with 8 GB, view distance 16, a fresh world
-each time. 1,089 chunks are pregenerated, then one player flies 40 seconds at 33 blocks/s (799 ticks). Every
-number is the mean of three runs, with and without the mod on the same machine. The backport and Dregora runs
-also had `population.skipUngeneratedNotify=true`, which is off by default.
+How it was measured, server: a dedicated Cleanroom 0.7.18 server on Java 25 with 8 GB, view distance 16, a fresh
+world each time. 1,089 chunks are pregenerated, then one player flies 40 seconds at 33 blocks/s (799 ticks).
+Client: singleplayer with the backport mods and OptiFine, on Cleanroom (Java 25) and on Forge 2860 (Java 8),
+view distance 16, flying 40 seconds at 33 blocks/s through new terrain. Every number is the mean of three runs,
+with and without the mod on the same machine, using the 0.2.0-beta jar with its default settings.
 
 ## Settings
 
