@@ -37,6 +37,11 @@ public final class CompatMixins {
         if (MultiCoreConfig.terrain && mods.has("updateaquaticbackport")) {
             configs.add("mixins.multicore.compat.uab.json");
         }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("updateaquaticbackport")) {
+            // RequiredWater.check from population off the server thread. Checked against 1.3.1 and 1.5.1; the config is not
+            // required, so a version without the class only logs a warning.
+            configs.add("mixins.multicore.compat.uabwater.json");
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }

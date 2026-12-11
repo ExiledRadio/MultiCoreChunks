@@ -19,6 +19,7 @@
 - Fixed blocks no longer updating their neighbors after some structures generated (Wild Update's and Tricky Trials'):
   breaking kelp left the kelp above it floating.
 - Fixed Ice and Fire dragons sleeping inside solid stone with Caves & Cliffs' modded ore heights.
+- Fixed a server crash while pregenerating with Update Aquatic Backport (kelp and seagrass placed on population threads).
 
 ## 0.1.0-beta
 
