@@ -5,5 +5,5 @@
   "refmap": "mixins.multicore.refmap.json",
   "compatibilityLevel": "JAVA_8",
   "injectors": { "defaultRequire": 1 },
-  "mixins": ["WorldgenThreadWorldMixin", "WorldgenThreadProviderMixin", "WorldgenThreadMapStorageMixin", "WorldgenThreadMapStorageHookMixin", "WorldgenThreadEntryMixin", "WorldgenThreadEntryAccessor", "WorldgenThreadMapAccessor", "WorldgenThreadTilesAccessor", "WorldgenThreadTilesMixin", "WorldgenThreadBiomesMixin"]
+  "mixins": ["WorldgenThreadWorldMixin", "WorldgenThreadProviderMixin", "WorldgenThreadMapStorageMixin", "WorldgenThreadMapStorageHookMixin", "WorldgenThreadEntryMixin", "WorldgenThreadEntryAccessor", "WorldgenThreadMapAccessor", "WorldgenThreadTilesAccessor", "WorldgenThreadTilesMixin", "WorldgenThreadBiomesMixin", "WorldgenThreadSendMixin", "WorldgenThreadSendMapMixin"]
 }

@@ -18,6 +18,9 @@ public interface WorldgenThreadEntryAccessor {
     @Accessor("playerChunkMap")
     PlayerChunkMap multicore$playerChunkMap();
 
+    @Accessor("changes")
+    int multicore$changes();
+
     @Accessor("loading")
     boolean multicore$loading();
 }

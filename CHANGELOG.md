@@ -21,6 +21,7 @@
 - Fixed Ice and Fire dragons sleeping inside solid stone with Caves & Cliffs' modded ore heights.
 - Fixed a server crash while pregenerating with Update Aquatic Backport (kelp and seagrass placed on population threads).
 - Fixed a server crash with Backport Core 1.8.1 and older (features it places later, queued from the worldgen thread).
+- Fixed a rare server crash sending a chunk the worldgen thread was still writing ("exceeds maxCapacity" in SPacketChunkData).
 
 ## 0.1.0-beta
 

@@ -707,6 +707,40 @@ public final class WorldgenThread {
         return true;
     }
 
+    private static long heldPackets;
+    /** Whole-chunk updates held by holdPacket, per player chunk map; server thread only. */
+    private static final Map<net.minecraft.server.management.PlayerChunkMap, java.util.List<net.minecraft.server.management.PlayerChunkMapEntry>> HELD_UPDATES = new IdentityHashMap<>();
+
+    /**
+     * Server thread, before a whole-chunk packet (first send, a resend of many changes): true holds it while a
+     * population leases the chunk (it may be writing there now). A server serving a safe point has the thread parked.
+     */
+    public static boolean holdPacket(Chunk chunk) {
+        if (thread == null || chunk == null || serving || isWorldgenThread() || !leased(chunk.getWorld(), chunk.x, chunk.z)) {
+            return false;
+        }
+        heldPackets++;
+        return true;
+    }
+
+    /** Server thread: an update held by holdPacket, marked dirty again at the next PlayerChunkMap tick. */
+    public static void heldUpdate(net.minecraft.server.management.PlayerChunkMap map, net.minecraft.server.management.PlayerChunkMapEntry e) {
+        HELD_UPDATES.computeIfAbsent(map, k -> new java.util.ArrayList<>()).add(e);
+    }
+
+    /** Server thread, PlayerChunkMap.tick HEAD. */
+    public static void redoHeldUpdates(net.minecraft.server.management.PlayerChunkMap map) {
+        if (HELD_UPDATES.isEmpty()) {
+            return;
+        }
+        java.util.List<net.minecraft.server.management.PlayerChunkMapEntry> l = HELD_UPDATES.remove(map);
+        if (l != null) {
+            for (net.minecraft.server.management.PlayerChunkMapEntry e : l) {
+                map.entryChanged(e);
+            }
+        }
+    }
+
     /** Server thread: a leased chunk is not unloaded. */
     public static boolean skipUnload(Chunk chunk) {
         if (thread == null || !leased(chunk.getWorld(), chunk.x, chunk.z)) {
@@ -1236,10 +1270,10 @@ public final class WorldgenThread {
     public static String stats() {
         StringBuilder b = new StringBuilder(String.format("worldgen.thread: %d handed, %d committed, %d failed; thread busy %.0f ms; "
                         + "safe points %d (worldgen thread waited %.0f ms), granted %d times (server parked %.0f ms, %d server calls run); "
-                        + "server waits for a population %d (%.0f ms, %d before a chunk load), structure entries that waited for a server chunk load %d; server hand %.0f ms, commit %.0f ms; saves skipped %d, unloads skipped %d",
+                        + "server waits for a population %d (%.0f ms, %d before a chunk load), structure entries that waited for a server chunk load %d; server hand %.0f ms, commit %.0f ms; saves skipped %d, unloads skipped %d, chunk packets held %d",
                 handed, committed, failed, THREAD_NANOS.sum() / 1e6, SAFE_POINTS.sum(), SAFE_WAIT_NANOS.sum() / 1e6, grants,
                 grantNanos / 1e6, requests, serverWaits, serverWaitNanos / 1e6, generateWaits, structureEntryWaits, handNanos / 1e6, commitNanos / 1e6, skippedSaves,
-                skippedUnloads));
+                skippedUnloads, heldPackets));
         if (generating() || genSync + genAsync > 0) {
             b.append(String.format("%n  threadGenerate: %d generated on the thread (%.0f ms), %d asked by players ahead (%d adopted, %d dropped, %d no longer wanted loaded to be saved), "
                             + "%d the server waited for (%.0f ms), %d run inline at a safe point, %d with held world work",
