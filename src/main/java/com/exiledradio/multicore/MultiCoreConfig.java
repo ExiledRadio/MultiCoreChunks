@@ -104,6 +104,8 @@ public final class MultiCoreConfig {
             "  not wait for it (at most a tick behind); chunk sends, saves, unloads and population still do",
             "fixes.rconOnServerThread: run remote console commands on the server thread, as later versions do (1.12 runs them",
             "  on the connection's thread, so a backup script's save-all can fail to save chunks or stop the server)",
+            "fixes.unloadUnwatchedChunks: every 30 s, queue to unload loaded chunks no player can see and Forge does not",
+            "  hold (1.12 never unloads a chunk a light check or a mod loaded outside every view; later versions do)",
             "fixes.beaconOnServerThread: run 1.12's beacon color update on the server thread (vanilla uses the HTTP pool,",
             "  which loads chunks off-thread and can race world generation)",
             "worldgen.stages: a chunk is sent only once it and its -x, -z and -x-z neighbors are populated (settled),",
@@ -154,6 +156,7 @@ public final class MultiCoreConfig {
     public static boolean footprint;
     public static boolean beaconFix;
     public static boolean rconFix;
+    public static boolean unloadUnwatched;
     public static boolean terrain;
     public static boolean terrainNether;
     public static boolean terrainEnd;
@@ -295,6 +298,7 @@ public final class MultiCoreConfig {
         footprint = boolValue(p, "debug.footprint", false);
         beaconFix = boolValue(p, "fixes.beaconOnServerThread", true);
         rconFix = boolValue(p, "fixes.rconOnServerThread", true);
+        unloadUnwatched = boolValue(p, "fixes.unloadUnwatchedChunks", true);
         chunkSaving = boolValue(p, "chunkSaving.enabled", true);
         fastWrites = boolValue(p, "chunkSaving.fastWrites", true);
         terrain = boolValue(p, "terrain.enabled", true);

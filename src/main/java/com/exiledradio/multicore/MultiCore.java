@@ -44,6 +44,12 @@ public class MultiCore {
         MultiCoreConfig.load();
         MinecraftForge.EVENT_BUS.register(this);
         com.exiledradio.multicore.debug.CrashSection.register();
+        if (MultiCoreConfig.unloadUnwatched) {
+            MinecraftForge.EVENT_BUS.register(com.exiledradio.multicore.chunksave.UnwatchedChunks.class);
+        }
+        if (MultiCoreConfig.stats) {
+            MinecraftForge.EVENT_BUS.register(com.exiledradio.multicore.debug.OrphanChunks.class);
+        }
         com.exiledradio.multicore.send.ChunkSendPacer.init();
         CompatMixins.runPending();
         if (event.getSide().isClient()) {

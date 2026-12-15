@@ -52,6 +52,17 @@ public abstract class WorldgenThreadProviderMixin {
         }
     }
 
+    /** Debug (debug.stats): who takes a queued chunk back off the unload queue. */
+    @Inject(method = "getLoadedChunk", at = @At("HEAD"))
+    private void multicore$unqueued(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        if (com.exiledradio.multicore.MultiCoreConfig.stats) {
+            Chunk c = ((ChunkProviderServer) (Object) this).loadedChunks.get(net.minecraft.util.math.ChunkPos.asLong(x, z));
+            if (c != null && c.unloadQueued) {
+                com.exiledradio.multicore.debug.OrphanChunks.unqueued(c);
+            }
+        }
+    }
+
     @Inject(method = "queueUnload", at = @At("HEAD"), cancellable = true)
     private void multicore$holdUnload(Chunk chunk, CallbackInfo ci) {
         if (WorldgenThread.skipUnload(chunk)) {

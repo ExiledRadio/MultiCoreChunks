@@ -416,7 +416,7 @@ public final class Workers {
         int m = Math.max(0, MultiCoreConfig.parallelMargin);
         for (Iterator<Job> it = q.values().iterator(); it.hasNext(); ) {
             Job j = it.next();
-            if (provider.getLoadedChunk(j.x, j.z) != j.chunk || j.chunk.isTerrainPopulated()) {
+            if (loaded(provider, j.x, j.z) != j.chunk || j.chunk.isTerrainPopulated()) {
                 it.remove();
                 dropped++;
                 continue;
@@ -428,7 +428,7 @@ public final class Workers {
             boolean loaded = true;
             for (int x = j.minX; x <= j.maxX && loaded; x++) {
                 for (int z = j.minZ; z <= j.maxZ; z++) {
-                    if (provider.getLoadedChunk(x, z) == null) {
+                    if (loaded(provider, x, z) == null) {
                         loaded = false;
                         break;
                     }
@@ -654,7 +654,7 @@ public final class Workers {
                         }
                         for (int x = j.x - m; x <= j.x + 1 + m && budget > 0; x++) {
                             for (int z = j.z - m; z <= j.z + 1 + m && budget > 0; z++) {
-                                if (provider.getLoadedChunk(x, z) == null) {
+                                if (loaded(provider, x, z) == null) {
                                     provider.provideChunk(x, z);
                                     marginLoads++;
                                     budget--;
@@ -676,7 +676,7 @@ public final class Workers {
                     if (!snapshot.contains(ChunkPos.asLong(j.x, j.z))) {
                         continue;
                     }
-                    if (provider.getLoadedChunk(j.x, j.z) != j.chunk || j.chunk.isTerrainPopulated()) {
+                    if (loaded(provider, j.x, j.z) != j.chunk || j.chunk.isTerrainPopulated()) {
                         it.remove();
                         snapshot.remove(ChunkPos.asLong(j.x, j.z));
                         dropped++;
@@ -721,7 +721,7 @@ public final class Workers {
     private static boolean leaseLoaded(ChunkProviderServer provider, int[] lease) {
         for (int x = lease[0]; x <= lease[2]; x++) {
             for (int z = lease[1]; z <= lease[3]; z++) {
-                if (provider.getLoadedChunk(x, z) == null) {
+                if (loaded(provider, x, z) == null) {
                     return false;
                 }
             }
@@ -750,7 +750,7 @@ public final class Workers {
             // before (structure pieces marked done) can't be undone; so the whole lease must be loaded.
             for (int x = j.x - m; x <= j.x + 1 + m && !j.serverOnly; x++) {
                 for (int z = j.z - m; z <= j.z + 1 + m; z++) {
-                    if (provider.getLoadedChunk(x, z) == null) {
+                    if (loaded(provider, x, z) == null) {
                         j.serverOnly = true;
                         break;
                     }
@@ -1123,5 +1123,14 @@ public final class Workers {
             b.append("\n  HANDOFF ").append(e.getValue()).append(" ").append(e.getKey());
         }
         return b.toString();
+    }
+
+    /**
+     * The loaded chunk at x, z, or null, without 1.12's getLoadedChunk side effect: that takes the chunk off the unload
+     * queue, so a chunk a player had left kept being reloaded here as its neighbors' populations were handed over and never
+     * unloaded (a soak with 4 fliers: 5,000 extra chunks in 10 minutes, then out of memory).
+     */
+    private static Chunk loaded(net.minecraft.world.gen.ChunkProviderServer provider, int x, int z) {
+        return provider.loadedChunks.get(net.minecraft.util.math.ChunkPos.asLong(x, z));
     }
 }

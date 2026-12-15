@@ -2,6 +2,12 @@
 
 ## 0.3.0-beta
 
+- Fixed a memory leak on servers and in single player: chunks a player had left could stay loaded until the
+  server stopped, because the worldgen thread's hand-over of finished chunks took them back off the unload queue. In a
+  test with 4 players flying for 10 minutes, loaded chunks in the Overworld went from 9,700 to 900 (the plain game
+  keeps about 850), and memory used from 2.8 GB to 1.6 GB; before, a 4 GB server ran out of memory in 20 minutes.
+- Chunks loaded outside every player's view (1.12's light check at the edge of the view, some mods) are now unloaded
+  after up to 30 seconds, as later versions do, unless Forge keeps them loaded (`fixes.unloadUnwatchedChunks`).
 - Much less damage to new land when the game or server is killed without saving (a crash, a power cut, a killed
   process). Minecraft 1.12.2 writes saved chunks one at a time, in random order, pausing 10 ms after each, and loses
   every chunk still waiting. Multi-Core now writes them oldest first without the pause (`chunkSaving.fastWrites`).

@@ -45,7 +45,7 @@ public final class Stages {
 
     static long settledCount;
     static long sendsHeld;
-    static long ringLoaded, ringAsked;
+    static long ringLoaded, ringAsked, ringQueued;
 
     private Stages() {
     }
@@ -159,7 +159,14 @@ public final class Stages {
                     }
                     ringUsed++;
                     ringLoaded++;
-                    p.provideChunk(chunk.x + dx, chunk.z + dz);
+                    Chunk ring = p.provideChunk(chunk.x + dx, chunk.z + dz);
+                    // Outside every view, so the player chunk map never unloads it: queued here, or each flight
+                    // leaves a trail of loaded chunks behind it (heap and ticking grow without end). Leased chunks are
+                    // kept by skipUnload; one asked for again before the unload is taken back off the queue.
+                    if (ring != null && ws.getPlayerChunkMap().getEntry(ring.x, ring.z) == null) {
+                        p.queueUnload(ring);
+                        ringQueued++;
+                    }
                 }
             }
         }
@@ -223,7 +230,7 @@ public final class Stages {
         }
         return "worldgen.stages settled=" + settledCount + " tracked=" + tracked + " sendsHeld=" + sendsHeld
                 + " sendsChecked=" + sendsChecked + " stale=" + sendsStale + " empty=" + sendsEmpty + "; " + Delay.report()
-                + " ringLoaded=" + ringLoaded + " ringAsked=" + ringAsked;
+                + " ringLoaded=" + ringLoaded + " ringAsked=" + ringAsked + " ringQueuedToUnload=" + ringQueued;
     }
 
     /** Hands Backport Core the settle test and listener when its light engine can defer generation light. */
