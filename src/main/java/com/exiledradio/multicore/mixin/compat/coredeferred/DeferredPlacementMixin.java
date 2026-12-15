@@ -24,7 +24,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
 
 /**
- * Backport Core's DeferredPlacement (1.8.1 and older) fills its queue without a lock, and the server's flush walks the same
+ * Backport Core's DeferredPlacement (1.8.1, and 1.9.0 as of 835008b1) fills its queue without a lock, and the server's flush walks the same
  * set at the end of each tick. Generators run by Multi-Core's worldgen thread or population workers queue from there,
  * which crashed the tick loop (ConcurrentModificationException in DeferredPlacement.flush, Dregora). Work queued off the
  * server thread waits here and is queued on the server thread at the start of that world's next flush.
@@ -37,6 +37,19 @@ public abstract class DeferredPlacementMixin {
     @Shadow
     public static void queue(World world, ResourceLocation id, BlockPos min, BlockPos max, NBTTagCompound data) {
         throw new AssertionError();
+    }
+
+    @Shadow
+    private static void touch(World world, int cx, int cz) {
+        throw new AssertionError();
+    }
+
+    /** touch() from its generator and chunk loads writes the same plain sets: off the server thread it waits a tick. */
+    @Inject(method = "touch", at = @At("HEAD"), cancellable = true)
+    private static void multicore$touchOffThread(World world, int cx, int cz, CallbackInfo ci) {
+        if (com.exiledradio.multicore.compat.OffThread.later(() -> touch(world, cx, cz))) {
+            ci.cancel();
+        }
     }
 
     private static boolean multicore$serverThread(World world) {
