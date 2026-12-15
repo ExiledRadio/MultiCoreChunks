@@ -18,6 +18,9 @@
   of skipping them.
 - Fixed a server crash in the Nether with Nether Update Backport 1.4.2 (its light repair, queued from the worldgen
   thread; "ConcurrentModificationException" in NetherLightRepair).
+- Work that six other backport mods keep for the server thread (Caves & Cliffs deepslate and world upgrade, Village &
+  Pillage workstations, Trails & Tales note block heads, Buzzy Bees FutureMC migration, Backport Core /locate) is no
+  longer done from the worldgen thread, where it could crash the server or lose entries.
 - Runs on Cleanroom 0.6.8 and newer (tested on 0.6.8, 0.7.18 and 0.7.20).
 
 ## 0.2.0-beta

@@ -50,6 +50,17 @@ public final class CompatMixins {
             // NetherLightRepair.queue from nether population and chunk loads off the server thread (checked against 1.4.2).
             configs.add("mixins.multicore.compat.nublight.json");
         }
+        if (MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) {
+            // Family handlers that fill plain "server thread only" collections from chunk load, chunk data and population
+            // events: off the server thread they run at the server's next tick (checked against the live versions).
+            String[][] threads = {{"cavesandcliffsbackport", "ccthreads"}, {"villagerbackport", "vbthreads"},
+                    {"trailsandtalesbackport", "ttthreads"}, {"buzzybeesbackport", "bbthreads"}, {"backportcore", "corethreads"}};
+            for (String[] t : threads) {
+                if (mods.has(t[0])) {
+                    configs.add("mixins.multicore.compat." + t[1] + ".json");
+                }
+            }
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }
