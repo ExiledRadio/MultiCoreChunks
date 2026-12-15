@@ -61,6 +61,11 @@ public final class CompatMixins {
                 }
             }
         }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("wildupdatebackport")
+                && olderThan(mods.version("wildupdatebackport"), 1, 4, 2)) {
+            // DeepDarkPending's waiting map, filled by population (1.4.2 locks it itself).
+            configs.add("mixins.multicore.compat.wuthreads.json");
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }
@@ -138,5 +143,23 @@ public final class CompatMixins {
             r.run();
         }
         PENDING.clear();
+    }
+
+    /** @return true if a dotted version is below major.minor.patch (an unreadable one counts as older). */
+    static boolean olderThan(String version, int major, int minor, int patch) {
+        int[] want = {major, minor, patch};
+        String[] parts = version == null ? new String[0] : version.split("[^0-9]+");
+        for (int i = 0; i < 3; i++) {
+            int v;
+            try {
+                v = i < parts.length ? Integer.parseInt(parts[i]) : 0;
+            } catch (NumberFormatException e) {
+                return true;
+            }
+            if (v != want[i]) {
+                return v < want[i];
+            }
+        }
+        return false;
     }
 }
