@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0-beta
+
+- Much less damage to new land when the game or server is killed without saving (a crash, a power cut, a killed
+  process). Minecraft 1.12.2 writes saved chunks one at a time, in random order, pausing 10 ms after each, and loses
+  every chunk still waiting. Multi-Core now writes them oldest first without the pause (`chunkSaving.fastWrites`).
+  In 25 hard kills while flying, decorations lost, placed twice or missing with their chunk: 0.2.0-beta 18.5%,
+  plain Minecraft 8.3%, 0.3.0-beta 1.2%. Every restart loaded, with no unreadable chunk.
+- `save-all` sent over the remote console (backup scripts) no longer fails to save chunks or hangs the server. 1.12
+  runs those commands off the server thread, with or without this mod; they now run on it (`fixes.rconOnServerThread`).
+- A mod's world generator that crashes or gets stuck on the worldgen thread now moves to the server thread instead of
+  taking the server down. It is named once in the log and remembered in `config/multicore-server-thread.txt`
+  (`worldgen.moveFailing`, `worldgen.stuckSeconds`).
+- Crash reports have a Multi-Core section: version, loader, settings you changed, what the worldgen thread was doing.
+- `/multicore status` prints the same, for bug reports.
+- Autosaves, `save-all` and stopping the server now save chunks that were being decorated at that moment, instead
+  of skipping them.
+- Runs on Cleanroom 0.6.8 and newer (tested on 0.6.8, 0.7.18 and 0.7.20).
+
 ## 0.2.0-beta
 
 - Runs on Forge 14.23.5 too, with MixinBooter (tested with MixinBooter 11.18 and 12.5). The same jar still runs on Cleanroom.

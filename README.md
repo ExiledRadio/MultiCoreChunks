@@ -18,7 +18,7 @@ Minecraft 1.12.2 on either loader. The same jar works on both.
 
 - **Forge** 14.23.5.2847 or newer, with [MixinBooter](https://www.curseforge.com/minecraft/mc-mods/mixin-booter)
   (tested on Forge 2847 and 2860 with MixinBooter 11.18 and 12.5), Java 8
-- **[Cleanroom](https://github.com/CleanroomMC/Cleanroom)** 0.7.16 or newer (tested on 0.7.18), which has
+- **[Cleanroom](https://github.com/CleanroomMC/Cleanroom)** 0.6.8 or newer (tested on 0.6.8, 0.7.18 and 0.7.20), which has
   MixinBooter built in
 
 It works in singleplayer and on servers. Players joining a server don't need it.

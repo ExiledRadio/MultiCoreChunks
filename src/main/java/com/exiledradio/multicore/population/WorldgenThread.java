@@ -46,7 +46,7 @@ import java.util.function.Supplier;
 public final class WorldgenThread {
 
     private static final Object MON = new Object();
-    private static Thread thread;
+    private static volatile Thread thread;
     private static volatile boolean running;
 
     // Jobs: handed over (server), done (worldgen thread). Guarded by MON.
@@ -59,7 +59,7 @@ public final class WorldgenThread {
     private static boolean granted;
     private static Supplier<?> request;
     private static Object answer;
-    private static RuntimeException answerFailure;
+    private static Throwable answerFailure;
     private static boolean answered;
 
     /** Server thread only: chunks whose population is handed over and not committed, per world (count of leases). */
@@ -92,8 +92,7 @@ public final class WorldgenThread {
         // A new server (a second world in one game): its thread is found again, not the last server's.
         serverThread = null;
         savePause = 0;
-        thread = new Thread(SidedThreadGroups.SERVER, WorldgenThread::loop, "Multi-Core Worldgen");
-        thread.setDaemon(true);
+        thread = newThread();
         thread.start();
         if (MultiCoreConfig.worldgenThreadReadLoaded && !viewEventsRegistered) {
             viewEventsRegistered = true;
@@ -113,17 +112,211 @@ public final class WorldgenThread {
 
     // ---- the worldgen thread ----
 
+    /** Thrown into a run the server gave up on, at its next look at the world: an Error, past mods' catch blocks. */
+    static final class GivenUp extends Error {
+        GivenUp() {
+            super("Multi-Core gave up on this world generation run: it was blocked too long", null, false, false);
+        }
+    }
+
+    /** What a call run on the server thread threw: the mod's own fault there, so the server fails as the plain game would. */
+    static final class ServerFailure extends Error {
+        ServerFailure(Throwable cause) {
+            super(cause);
+        }
+    }
+
+    /** A step the server gave up on, as its failure. */
+    private static final class Stuck extends RuntimeException {
+        Stuck(StackTraceElement[] at) {
+            super("blocked for over " + MultiCoreConfig.stuckSeconds + " s on the worldgen thread");
+            setStackTrace(at);
+        }
+    }
+
+    /** The run on the worldgen thread now. */
+    private static volatile GeneratorGuard.Guard runningGuard;
+    /** When the worldgen thread last began something or came back from the server. */
+    private static volatile long progressAt;
+    /** The worldgen thread is waiting for the server (a safe point, a call it runs). */
+    private static volatile boolean parked;
+    private static volatile long interruptedAt;
+    private static long gaveUp, serverTasksRun;
+    private static boolean pumping;
+
+    static void running(GeneratorGuard.Guard g) {
+        runningGuard = g;
+    }
+
+    /** Worldgen thread. */
+    static void progress() {
+        progressAt = System.nanoTime();
+        interruptedAt = 0;
+    }
+
+    /** Whether a failure came from {@link #supervise}'s interrupt. */
+    static boolean interrupted(Throwable t) {
+        if (interruptedAt != 0) {
+            return true;
+        }
+        for (int i = 0; t != null && i < 8; i++, t = t.getCause()) {
+            if (t instanceof InterruptedException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Server thread, each tick and while it waits for the worldgen thread: a generator there that makes no progress.
+     * One waiting for a task it gave the server gets that task run; one still blocked after worldgen.stuckSeconds is
+     * interrupted; 5 s later the server gives up on its thread and starts another.
+     */
+    private static void supervise(boolean serverWaits) {
+        Thread t = thread;
+        if (t == null || !MultiCoreConfig.moveFailing || MultiCoreConfig.stuckSeconds <= 0 || serving || pumping
+                || Thread.currentThread() != serverThread) {
+            return;
+        }
+        long now = System.nanoTime();
+        long quiet = now - progressAt;
+        if (quiet < 100_000_000L || parked) {
+            return;
+        }
+        synchronized (MON) {
+            if (current == null && currentGen == null) {
+                return;
+            }
+        }
+        boolean blocked = t.getState() != Thread.State.RUNNABLE;
+        if (serverWaits && blocked && now - taskLook > 50_000_000L) {
+            taskLook = now;
+            if (waitsForTask(t)) {
+                runServerTasks();
+            }
+        }
+        long since = interruptedAt;
+        if (since == 0) {
+            if (quiet > MultiCoreConfig.stuckSeconds * 1_000_000_000L * (blocked ? 1 : 6)) {
+                interruptedAt = now;
+                t.interrupt();
+            }
+        } else if (now - since > 5_000_000_000L) {
+            giveUp(t);
+        }
+    }
+
+    private static long taskLook;
+
+    /** Whether the thread waits for the result of a task (MinecraftServer.callFromMainThread(...).get()). */
+    private static boolean waitsForTask(Thread t) {
+        for (StackTraceElement f : t.getStackTrace()) {
+            String c = f.getClassName();
+            if (c.startsWith("java.util.concurrent.") && c.contains("Future") || c.startsWith("com.google.common.util.concurrent.")) {
+                return true;
+            }
+            if (!c.startsWith("java.") && !c.startsWith("jdk.") && !c.startsWith("sun.")) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** Tasks given to the server while it waits: a generator is waiting for one of them. */
+    private static void runServerTasks() {
+        net.minecraft.server.MinecraftServer s = net.minecraftforge.fml.common.FMLCommonHandler.instance().getMinecraftServerInstance();
+        if (s == null) {
+            return;
+        }
+        pumping = true;
+        try {
+            while (true) {
+                java.util.concurrent.FutureTask<?> task;
+                synchronized (s.futureTaskQueue) {
+                    task = s.futureTaskQueue.poll();
+                }
+                if (task == null) {
+                    return;
+                }
+                serverTasksRun++;
+                net.minecraft.util.Util.runTask(task, Log.LOGGER);
+            }
+        } finally {
+            pumping = false;
+        }
+    }
+
+    /** Server thread: the blocked run is left behind (it may touch nothing more), its step remembered as the server's. */
+    private static void giveUp(Thread old) {
+        StackTraceElement[] at = old.getStackTrace();
+        Workers.Job j;
+        Gen gen;
+        GeneratorGuard.Guard g;
+        synchronized (MON) {
+            j = current;
+            gen = currentGen;
+            g = runningGuard;
+            if (g == null || (j == null && gen == null) || thread != old) {
+                return;
+            }
+            g.cancelled = true;
+            current = null;
+            currentGen = null;
+            granted = false;
+            want = false;
+            request = null;
+            structureDepth = 0;
+            interruptedAt = 0;
+            thread = newThread();
+            if (j != null) {
+                j.abandoned = true;
+                DONE.addLast(j);
+            }
+            if (gen != null) {
+                gen.failure = new Stuck(at);
+                gen.done = true;
+            }
+            MON.notifyAll();
+        }
+        gaveUp++;
+        thread.start();
+        net.minecraftforge.fml.common.IWorldGenerator running = g.running;
+        Stuck why = new Stuck(at);
+        if (gen != null) {
+            Class<?> c = gen.provider.chunkGenerator.getClass();
+            ServerSide.move(ServerSide.GENERATE + c.getName(), c, "terrain generation was blocked", why, at);
+        } else if (running != null) {
+            Class<?> c = GeneratorGuard.inner(running);
+            ServerSide.move(c.getName(), c, "a world generator was blocked", why, at);
+        } else {
+            Class<?> c = j.generator.getClass();
+            ServerSide.move(ServerSide.POPULATE + c.getName(), c, "chunk population was blocked", why, at);
+        }
+        Log.LOGGER.warn("Multi-Core: gave up on a blocked worldgen thread and started another ({} so far)", gaveUp);
+    }
+
+    private static Thread newThread() {
+        Thread t = new Thread(SidedThreadGroups.SERVER, WorldgenThread::loop, gaveUp == 0 && thread == null
+                ? "Multi-Core Worldgen" : "Multi-Core Worldgen #" + (gaveUp + 2));
+        t.setDaemon(true);
+        return t;
+    }
+
     private static void loop() {
         while (running) {
             Workers.Job j = null;
             Gen gen = null;
+            Thread.interrupted();
             synchronized (MON) {
+                if (Thread.currentThread() != thread) {
+                    return;
+                }
                 // Paused for a world-data save: only the server's own generation requests run.
                 while (running && GEN_SYNC.isEmpty() && (savePause > 0 || (TODO.isEmpty() && GEN_ASYNC.isEmpty()))) {
                     try {
                         MON.wait(50);
                     } catch (InterruptedException e) {
-                        return;
+                        // A late interrupt of supervise(): nothing is running here.
                     }
                 }
                 if (!running) {
@@ -162,10 +355,15 @@ public final class WorldgenThread {
                     }
                 }
                 currentGen = gen;
+                parked = false;
+                progress();
             }
             if (gen != null) {
                 runGen(gen);
                 synchronized (MON) {
+                    if (Thread.currentThread() != thread) {
+                        return;
+                    }
                     if (granted) {
                         granted = false;
                         want = false;
@@ -180,11 +378,16 @@ public final class WorldgenThread {
             long t = System.nanoTime();
             try {
                 Workers.runOnThread(j);
+            } catch (ServerFailure e) {
+                j.serverFailure = e.getCause();
             } catch (Throwable e) {
                 j.failure = e instanceof RuntimeException ? (RuntimeException) e : new RuntimeException(e);
             }
             THREAD_NANOS.add(System.nanoTime() - t);
             synchronized (MON) {
+                if (Thread.currentThread() != thread) {
+                    return;
+                }
                 if (granted) {
                     // A safe point still held at the end of a job.
                     granted = false;
@@ -203,9 +406,22 @@ public final class WorldgenThread {
      * the guard where a P7 job escaped.
      */
     static void safePoint(GeneratorGuard.Guard g, String why) {
+        if (g.cancelled) {
+            throw new GivenUp();
+        }
         if (g.exclusive) {
             return;
         }
+        parked = true;
+        try {
+            waitForSafePoint(g, why);
+        } finally {
+            parked = false;
+            progress();
+        }
+    }
+
+    private static void waitForSafePoint(GeneratorGuard.Guard g, String why) {
         long t = System.nanoTime();
         boolean implicit = false;
         synchronized (MON) {
@@ -316,6 +532,9 @@ public final class WorldgenThread {
             return;
         }
         g.exclusive = false;
+        if (g.cancelled) {
+            return;
+        }
         synchronized (MON) {
             granted = false;
             want = false;
@@ -330,23 +549,29 @@ public final class WorldgenThread {
             if (!granted) {
                 throw new IllegalStateException("onServer outside a safe point");
             }
+            if (Thread.currentThread() != thread) {
+                throw new GivenUp();
+            }
             request = call;
             answered = false;
+            parked = true;
             MON.notifyAll();
+            // Not interruptible: the server is running the call.
             while (!answered) {
                 try {
                     MON.wait();
                 } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("worldgen thread interrupted waiting for the server");
+                    // supervise() does not interrupt a parked thread: a late one.
                 }
             }
-            RuntimeException f = answerFailure;
+            parked = false;
+            progress();
+            Throwable f = answerFailure;
             answerFailure = null;
             Object a = answer;
             answer = null;
             if (f != null) {
-                throw f;
+                throw new ServerFailure(f);
             }
             return (T) a;
         }
@@ -370,8 +595,16 @@ public final class WorldgenThread {
         if (provideTop != 0) {
             provideTop = 0;
         }
+        supervise(false);
         synchronized (MON) {
             serverGen = 0;
+        }
+        answerWaiting();
+    }
+
+    /** Server thread: grants a safe point the worldgen thread waits for, if any. */
+    static void answerWaiting() {
+        synchronized (MON) {
             if (!want || granted) {
                 return;
             }
@@ -391,6 +624,9 @@ public final class WorldgenThread {
                 while (granted && request == null && !done.getAsBoolean()) {
                     try {
                         MON.wait(100);
+                        if (interruptedAt != 0 || System.nanoTime() - progressAt > 100_000_000L) {
+                            break;
+                        }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         return;
@@ -400,19 +636,26 @@ public final class WorldgenThread {
                     if (!granted || done.getAsBoolean()) {
                         break;
                     }
-                    continue;
+                    r = null;
+                } else {
+                    r = request;
+                    request = null;
                 }
-                r = request;
-                request = null;
             }
-            requests++;
+            if (r == null) {
+                supervise(true);
+                continue;
+            }
+            synchronized (MON) {
+                requests++;
+            }
             Object a = null;
-            RuntimeException f = null;
+            Throwable f = null;
             boolean was = serving;
             serving = true;
             try {
                 a = r.get();
-            } catch (RuntimeException e) {
+            } catch (Throwable e) {
                 f = e;
             } finally {
                 serving = was;
@@ -485,6 +728,7 @@ public final class WorldgenThread {
                 }
             }
             serve(done);
+            supervise(true);
             synchronized (MON) {
                 if (!done.getAsBoolean() && !want) {
                     try {
@@ -704,6 +948,7 @@ public final class WorldgenThread {
             return false;
         }
         skippedSaves++;
+        held(chunk);
         return true;
     }
 
@@ -747,7 +992,61 @@ public final class WorldgenThread {
             return false;
         }
         skippedUnloads++;
+        held(chunk);
         return true;
+    }
+
+    /** Chunks a lease kept from a save or an unload, per world: both are asked again once the lease is back. */
+    private static final Map<World, it.unimi.dsi.fastutil.longs.LongOpenHashSet> HELD_CHUNKS = new IdentityHashMap<>();
+
+    private static void held(Chunk chunk) {
+        HELD_CHUNKS.computeIfAbsent(chunk.getWorld(), k -> new it.unimi.dsi.fastutil.longs.LongOpenHashSet())
+                .add(ChunkPos.asLong(chunk.x, chunk.z));
+    }
+
+    /**
+     * Server thread, start of a world tick: a chunk whose lease is back is saved and unloaded as if it had been free.
+     * Without this it waited for the next autosave (45 s), while the chunks around it were on disk already: a crash in
+     * between lost the decorations they had placed in it.
+     */
+    static void releaseHeld(WorldServer world) {
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet s = HELD_CHUNKS.get(world);
+        if (s == null || s.isEmpty()) {
+            return;
+        }
+        ChunkProviderServer p = world.getChunkProvider();
+        for (it.unimi.dsi.fastutil.longs.LongIterator it = s.iterator(); it.hasNext(); ) {
+            long k = it.nextLong();
+            int x = (int) k;
+            int z = (int) (k >> 32);
+            if (leased(world, x, z)) {
+                continue;
+            }
+            it.remove();
+            Chunk c = p.loadedChunks.get(k);
+            if (c == null) {
+                continue;
+            }
+            c.markDirty(); // ChunkProviderServer.saveChunks marked it saved
+            if (!world.getPlayerChunkMap().contains(x, z)) {
+                p.queueUnload(c);
+            }
+        }
+    }
+
+    private static long saveWaits, saveWaitNanos, saveWaitMax;
+
+    /** Server thread, before all chunks are saved: every population handed over is finished, so the save has no gaps. */
+    static void finishForSave() {
+        if (thread == null || serving || isWorldgenThread()) {
+            return;
+        }
+        long t = System.nanoTime();
+        finishAll();
+        t = System.nanoTime() - t;
+        saveWaits++;
+        saveWaitNanos += t;
+        saveWaitMax = Math.max(saveWaitMax, t);
     }
 
     /** Server thread: hands a job over (its lease taken). */
@@ -807,6 +1106,17 @@ public final class WorldgenThread {
                 }
             }
             committed++;
+            if (j.serverFailure != null) {
+                // As the plain game: a generator that throws on the server thread ends it, with the mod's own trace.
+                Throwable f = j.serverFailure;
+                if (f instanceof RuntimeException) {
+                    throw (RuntimeException) f;
+                }
+                if (f instanceof Error) {
+                    throw (Error) f;
+                }
+                throw new IllegalStateException(f);
+            }
             Workers.commitThreadJob(j);
             commitNanos += System.nanoTime() - t;
         }
@@ -954,7 +1264,8 @@ public final class WorldgenThread {
     }
 
     public static boolean holdForGeneration(WorldServer world, int x, int z) {
-        if (!generating() || isWorldgenThread()) {
+        if (!generating() || isWorldgenThread()
+                || ServerSide.has(ServerSide.GENERATE + world.getChunkProvider().chunkGenerator.getClass().getName())) {
             return false;
         }
         it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Gen> m = REQUESTED.get(world);
@@ -992,11 +1303,14 @@ public final class WorldgenThread {
      * the worldgen thread (a safe point's load): generated right here.
      */
     public static Chunk generate(ChunkProviderServer provider, IChunkGenerator generator, int x, int z) {
-        if (!generating() || isWorldgenThread() || Thread.currentThread() != serverThread()) {
+        if (!generating() || isWorldgenThread() || Thread.currentThread() != serverThread() || serving) {
             if (isWorldgenThread()) {
                 genInline++;
             }
             return generator.generateChunk(x, z);
+        }
+        if (ServerSide.has(ServerSide.GENERATE + generator.getClass().getName())) {
+            return generateHere(generator, x, z);
         }
         WorldServer w = provider.world;
         it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Gen> m = REQUESTED.get(w);
@@ -1050,6 +1364,11 @@ public final class WorldgenThread {
             f = g.failure;
             c = g.chunk;
         }
+        if (f != null && MultiCoreConfig.moveFailing && !(f instanceof VirtualMachineError && !(f instanceof StackOverflowError))) {
+            ServerSide.move(ServerSide.GENERATE + generator.getClass().getName(), generator.getClass(), f instanceof Stuck
+                    ? "terrain generation was blocked" : "terrain generation threw " + f.getClass().getSimpleName(), f, null);
+            return generateHere(generator, x, z);
+        }
         if (f instanceof RuntimeException) {
             throw (RuntimeException) f;
         }
@@ -1060,6 +1379,16 @@ public final class WorldgenThread {
             throw new IllegalStateException(f);
         }
         return c;
+    }
+
+    /** Server thread: one chunk generated here, the worldgen thread idle meanwhile (they share the generator's state). */
+    private static Chunk generateHere(IChunkGenerator generator, int x, int z) {
+        pauseForSave();
+        try {
+            return generator.generateChunk(x, z);
+        } finally {
+            resumeAfterSave();
+        }
     }
 
     private static Thread serverThread() {
@@ -1083,6 +1412,7 @@ public final class WorldgenThread {
         g.threadJob = new Workers.Job(r.world, r.x, r.z);
         g.name = "generate";
         GeneratorGuard.setCurrent(g);
+        runningGuard = g;
         enterStructure();
         Chunk c = null;
         Throwable f = null;
@@ -1104,8 +1434,10 @@ public final class WorldgenThread {
         GEN_NANOS.add(System.nanoTime() - t);
         GEN_COUNT.increment();
         synchronized (MON) {
-            r.chunk = c;
-            r.failure = f;
+            if (!g.cancelled) {
+                r.chunk = c;
+                r.failure = f;
+            }
         }
     }
 
@@ -1201,6 +1533,7 @@ public final class WorldgenThread {
     static void forgetWorld(World world) {
         WorldgenBiomes.forget(world);
         PLAYERS.remove(world);
+        HELD_CHUNKS.remove(world);
         it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Gen> m = REQUESTED.remove(world);
         if (m == null) {
             return;
@@ -1267,6 +1600,22 @@ public final class WorldgenThread {
         }
     }
 
+    /** One line for crash reports and /multicore status; takes no lock (the crash may be inside one). */
+    public static String brief() {
+        if (thread == null) {
+            return enabled() ? "not running" : "off";
+        }
+        Workers.Job j = current;
+        Gen gen = currentGen;
+        GeneratorGuard.Guard g = runningGuard;
+        net.minecraftforge.fml.common.IWorldGenerator running = g == null ? null : g.running;
+        String now = j != null ? "decorating chunk " + j.x + "," + j.z + " in dimension " + j.world.provider.getDimension() + " (" + j.step
+                + (running != null ? ", " + GeneratorGuard.inner(running).getName() : "") + ")"
+                : gen != null ? "generating chunk " + gen.x + "," + gen.z + " in dimension " + gen.world.provider.getDimension() : "idle";
+        return now + (parked ? ", waiting for the server thread" : "") + "; " + handed + " populations, " + GEN_COUNT.sum()
+                + " chunks generated, " + failed + " failed, " + gaveUp + " blocked threads given up on";
+    }
+
     public static String stats() {
         StringBuilder b = new StringBuilder(String.format("worldgen.thread: %d handed, %d committed, %d failed; thread busy %.0f ms; "
                         + "safe points %d (worldgen thread waited %.0f ms), granted %d times (server parked %.0f ms, %d server calls run); "
@@ -1274,11 +1623,16 @@ public final class WorldgenThread {
                 handed, committed, failed, THREAD_NANOS.sum() / 1e6, SAFE_POINTS.sum(), SAFE_WAIT_NANOS.sum() / 1e6, grants,
                 grantNanos / 1e6, requests, serverWaits, serverWaitNanos / 1e6, generateWaits, structureEntryWaits, handNanos / 1e6, commitNanos / 1e6, skippedSaves,
                 skippedUnloads, heldPackets));
+        b.append(String.format("; full saves that waited for populations %d (%.0f ms, longest %.0f ms)", saveWaits, saveWaitNanos / 1e6, saveWaitMax / 1e6));
         if (generating() || genSync + genAsync > 0) {
             b.append(String.format("%n  threadGenerate: %d generated on the thread (%.0f ms), %d asked by players ahead (%d adopted, %d dropped, %d no longer wanted loaded to be saved), "
                             + "%d the server waited for (%.0f ms), %d run inline at a safe point, %d with held world work",
                     GEN_COUNT.sum(), GEN_NANOS.sum() / 1e6, genAsync, genAdopted, genDropped, genSavedDropped, genSync, genSyncNanos / 1e6,
                     genInline, genHeld));
+        }
+        if (gaveUp + serverTasksRun > 0 || !ServerSide.list().isEmpty()) {
+            b.append(String.format("%n  on the server thread: %s; blocked threads given up on %d, server tasks run while waiting %d",
+                    ServerSide.list(), gaveUp, serverTasksRun));
         }
         if (WorldgenBiomes.CALLS.get() > 0) {
             b.append(String.format("%n  threadBiomes: %d calls answered by the thread's own biome provider", WorldgenBiomes.CALLS.get()));

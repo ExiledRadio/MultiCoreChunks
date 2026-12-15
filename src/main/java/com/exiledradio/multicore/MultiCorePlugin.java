@@ -33,6 +33,9 @@ public class MultiCorePlugin implements IFMLLoadingPlugin {
         if (MultiCoreConfig.chunkSaving) {
             configs.add("mixins.multicore.chunksave.json");
         }
+        if (MultiCoreConfig.fastWrites) {
+            configs.add("mixins.multicore.writes.json");
+        }
         if (MultiCoreConfig.terrain) {
             configs.add("mixins.multicore.terrain.json");
         }
@@ -66,6 +69,9 @@ public class MultiCorePlugin implements IFMLLoadingPlugin {
         }
         if (MultiCoreConfig.beaconFix) {
             configs.add("mixins.multicore.fixes.json");
+        }
+        if (MultiCoreConfig.rconFix) {
+            configs.add("mixins.multicore.rcon.json");
         }
         if (MultiCoreConfig.dataArray) {
             configs.add("mixins.multicore.entities.json");

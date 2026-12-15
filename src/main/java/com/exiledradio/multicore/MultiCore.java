@@ -43,6 +43,7 @@ public class MultiCore {
     public void preInit(FMLPreInitializationEvent event) {
         MultiCoreConfig.load();
         MinecraftForge.EVENT_BUS.register(this);
+        com.exiledradio.multicore.debug.CrashSection.register();
         com.exiledradio.multicore.send.ChunkSendPacer.init();
         CompatMixins.runPending();
         if (event.getSide().isClient()) {
@@ -165,6 +166,9 @@ public class MultiCore {
         // The worlds' last save happens after serverStopping: chunk saving's counters only add up here.
         if (MultiCoreConfig.chunkSaving) {
             LOGGER.info("Multi-Core after the last save: {}", com.exiledradio.multicore.chunksave.ChunkSaving.stats());
+        }
+        if (MultiCoreConfig.fastWrites) {
+            LOGGER.info("Multi-Core after the last save: {}", com.exiledradio.multicore.chunksave.ChunkWrites.stats());
         }
         if (MultiCoreConfig.fastTicks) {
             LOGGER.info("Multi-Core after the last save: {}", com.exiledradio.multicore.ticks.FastTicks.stats());
@@ -306,7 +310,7 @@ public class MultiCore {
 
         @Override
         public String getUsage(ICommandSender sender) {
-            return "/multicore [checker]";
+            return "/multicore [status|checker]";
         }
 
         @Override
@@ -316,6 +320,16 @@ public class MultiCore {
 
         @Override
         public void execute(MinecraftServer server, ICommandSender sender, String[] args) {
+            if (args.length == 0 || args[0].equals("status")) {
+                for (String line : com.exiledradio.multicore.debug.CrashSection.lines(false)) {
+                    sender.sendMessage(new TextComponentString(line));
+                }
+                if (args.length > 0) {
+                    LOGGER.info("Multi-Core status: {}", status());
+                    sender.sendMessage(new TextComponentString("The full counters are in the log."));
+                }
+                return;
+            }
             sender.sendMessage(new TextComponentString("Multi-Core: " + status()));
             if (args.length > 0 && args[0].equals("checker")) {
                 for (Map.Entry<String, AtomicLong> e : WriteChecker.seen().entrySet()) {

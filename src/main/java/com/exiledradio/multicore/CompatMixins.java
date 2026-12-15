@@ -31,7 +31,7 @@ public final class CompatMixins {
     /** The configs to register; the setup they need goes into inits. */
     public static List<String> select(Mods mods, List<Runnable> inits) {
         List<String> configs = new ArrayList<>();
-        if (MultiCoreConfig.guarded && mods.has("cavesandcliffsbackport")) {
+        if ((MultiCoreConfig.guarded || MultiCoreConfig.worldgenThread) && mods.has("cavesandcliffsbackport")) {
             configs.add("mixins.multicore.compat.ccguard.json");
         }
         if (MultiCoreConfig.terrain && mods.has("updateaquaticbackport")) {

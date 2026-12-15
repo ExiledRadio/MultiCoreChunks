@@ -137,6 +137,18 @@ public final class GeneratorGuard {
         Workers.Job threadJob;
         /** P8.3: the server thread is parked at a safe point for this guard's thread. */
         boolean exclusive;
+        /** P8.3: block writes and tile entity looks so far (a step that failed before any can run again). */
+        int writes;
+        /** The generator running now, and those begun (server thread reads them once the thread is given up on). */
+        volatile IWorldGenerator running;
+        final java.util.Set<IWorldGenerator> begun = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        /** The server gave up on this run: its thread may touch nothing more. */
+        volatile boolean cancelled;
+
+        int touched() {
+            return writes + ticks.size() + entities.size() + tiles.size() + removedTiles.size() + markedTiles.size()
+                    + notices.size() + lights.size();
+        }
 
         Guard(WorldServer world, Mode mode, int cx, int cz, int margin) {
             this.world = world;
@@ -267,6 +279,10 @@ public final class GeneratorGuard {
     public static void generate(IWorldGenerator generator, Random random, int cx, int cz, World world,
                                 IChunkGenerator chunkGenerator, IChunkProvider chunkProvider) {
         init();
+        if (WorldgenThread.isWorldgenThread() && MultiCoreConfig.moveFailing && world instanceof WorldServer) {
+            onThread(generator, random, cx, cz, world, chunkGenerator, chunkProvider);
+            return;
+        }
         // The mixins are also in for worldgen.parallel (P7 W1): there the server's generators run plainly.
         if (broken || !MultiCoreConfig.guarded || !(world instanceof WorldServer) || active() != null) {
             generator.generate(random, cx, cz, world, chunkGenerator, chunkProvider);
@@ -285,6 +301,63 @@ public final class GeneratorGuard {
         } finally {
             st.nanos += System.nanoTime() - t0;
         }
+    }
+
+    /**
+     * worldgen.moveFailing: one generator on the worldgen thread. One that broke before runs on the server, here and
+     * now, with this thread waiting. One that breaks now is remembered; if it had placed nothing yet it runs again on
+     * the server, else the chunk keeps what it placed (running it again would place that twice).
+     */
+    private static void onThread(IWorldGenerator generator, Random random, int cx, int cz, World world,
+                                 IChunkGenerator chunkGenerator, IChunkProvider chunkProvider) {
+        Guard g = active();
+        Class<?> c = inner(generator);
+        String name = c.getName();
+        if (g == null || g.threadJob == null) {
+            // A chunk populated inside a safe point's load: the server is parked, its thread runs the call.
+            if (ServerSide.has(name)) {
+                WorldgenThread.onServer(() -> {
+                    generator.generate(random, cx, cz, world, chunkGenerator, chunkProvider);
+                    return null;
+                });
+            } else {
+                generator.generate(random, cx, cz, world, chunkGenerator, chunkProvider);
+            }
+            return;
+        }
+        synchronized (g.begun) {
+            g.begun.add(generator);
+        }
+        if (!ServerSide.has(name)) {
+            long[] r0 = save(random);
+            int before = g.touched();
+            g.running = generator;
+            WorldgenThread.progress();
+            try {
+                generator.generate(random, cx, cz, world, chunkGenerator, chunkProvider);
+                return;
+            } catch (RuntimeException | LinkageError | AssertionError | StackOverflowError e) {
+                if (g.cancelled) {
+                    throw e;
+                }
+                Thread.interrupted();
+                ServerSide.move(name, c, WorldgenThread.interrupted(e) ? "a world generator was blocked" : "a world generator threw "
+                        + e.getClass().getSimpleName(), e, null);
+                if (g.touched() != before) {
+                    Log.LOGGER.warn("Multi-Core: chunk {},{} keeps what {} had placed", cx, cz, name);
+                    return;
+                }
+                restore(random, r0);
+            } finally {
+                g.running = null;
+            }
+        }
+        WorldgenThread.safePoint(g, "runs on the server thread");
+        WorldgenThread.onServer(() -> {
+            generator.generate(random, cx, cz, world, chunkGenerator, chunkProvider);
+            return null;
+        });
+        WorldgenThread.progress();
     }
 
     private static void guarded(Stat st, Class<?> c, IWorldGenerator generator, Random random, int cx, int cz, World world,
@@ -509,6 +582,9 @@ public final class GeneratorGuard {
             }
             return GO_ON;
         }
+        if (g.cancelled) {
+            throw new WorldgenThread.GivenUp();
+        }
         Chunk c = g.threadJob.leased(x, z);
         if (c != null) {
             return c;
@@ -540,6 +616,9 @@ public final class GeneratorGuard {
         if (g == null || g.threadJob == null || provider.world != g.world) {
             loaded(provider, x, z);
             return GO_ON;
+        }
+        if (g.cancelled) {
+            throw new WorldgenThread.GivenUp();
         }
         Chunk c = g.threadJob.leased(x, z);
         if (c != null) {
@@ -640,6 +719,9 @@ public final class GeneratorGuard {
         if (g == null || g.mode == Mode.UNDO || world != g.world) {
             return;
         }
+        if (g.cancelled) {
+            throw new WorldgenThread.GivenUp();
+        }
         if (!g.inArea(pos.getX() >> 4, pos.getZ() >> 4)) {
             if (g.mode == Mode.GUARD) {
                 escape(g, "tile entity outside area");
@@ -647,6 +729,7 @@ public final class GeneratorGuard {
             return;
         }
         if (g.threadJob != null) {
+            g.writes++;
             return;
         }
         Chunk chunk = g.world.getChunkProvider().getLoadedChunk(pos.getX() >> 4, pos.getZ() >> 4);
@@ -657,6 +740,10 @@ public final class GeneratorGuard {
 
     private static void journal(Guard g, BlockPos pos) {
         if (g.threadJob != null) {
+            if (g.cancelled) {
+                throw new WorldgenThread.GivenUp();
+            }
+            g.writes++;
             if (!g.inArea(pos.getX() >> 4, pos.getZ() >> 4)) {
                 escape(g, "write outside area");
             }

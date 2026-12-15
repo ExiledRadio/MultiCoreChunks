@@ -87,6 +87,11 @@ public final class Workers {
         /** P8.3: the lease (2 x 2 plus worldgen.parallelMargin), its chunks taken when handed over. */
         int minX, minZ, maxX, maxZ;
         Chunk[] lease;
+        /** The server gave up waiting for this job (its generator blocked): what is left of it runs at commit. */
+        boolean abandoned;
+        boolean populated;
+        /** Thrown by a generator that ran on the server thread for this job. */
+        Throwable serverFailure;
 
         boolean leaseHas(int cx, int cz) {
             return cx >= minX && cx <= maxX && cz >= minZ && cz <= maxZ;
@@ -210,6 +215,7 @@ public final class Workers {
             return;
         }
         GeneratorGuard.init();
+        ServerSide.load();
         if (threadMode()) {
             WorldgenThread.start();
         }
@@ -370,8 +376,9 @@ public final class Workers {
         try {
             do {
                 WorldgenThread.commitDone();
+                WorldgenThread.releaseHeld(world);
                 LinkedHashMap<Long, Job> q = QUEUES.get(world);
-                if (q != null && !q.isEmpty()) {
+                if (q != null && !q.isEmpty() && (all || !autosaveNear(world))) {
                     handOver(world, q, all);
                 }
                 if (all) {
@@ -379,6 +386,24 @@ public final class Workers {
                 }
             } while (all && QUEUES.get(world) != null && !QUEUES.get(world).isEmpty());
             WorldgenThread.commitDone();
+        } finally {
+            draining = false;
+        }
+    }
+
+    /** The last half second before the autosave (every 900 ticks): nothing new starts, so the save has little to wait for. */
+    private static boolean autosaveNear(WorldServer world) {
+        return world.getMinecraftServer().getTickCounter() % 900 >= 890;
+    }
+
+    /** Server thread, before ChunkProviderServer saves every chunk (autosave, save-all, pause screen). */
+    public static void beforeSave() {
+        if (!started || draining || !threadMode()) {
+            return;
+        }
+        draining = true;
+        try {
+            WorldgenThread.finishForSave();
         } finally {
             draining = false;
         }
@@ -427,6 +452,10 @@ public final class Workers {
             j.chunk.checkLight();
             lightNanos += System.nanoTime() - t0;
             WorldgenThread.hand(j);
+            if (all) {
+                // A stop can hand over hundreds; the thread would wait for a safe point until the last one.
+                WorldgenThread.answerWaiting();
+            }
         }
     }
 
@@ -463,18 +492,17 @@ public final class Workers {
         g.name = "populate";
         j.guard = g;
         GeneratorGuard.setCurrent(g);
+        WorldgenThread.running(g);
         if (coreHeld != null) {
             coreHeld.set((type, pos) -> g.lights.add(new Object[] {type, pos}));
         }
         try {
             j.step = "populate";
-            WorldgenThread.enterStructure();
-            try {
-                j.generator.populate(j.x, j.z);
-            } finally {
-                WorldgenThread.release(g);
-                WorldgenThread.exitStructure();
+            populateOnThread(j, g);
+            if (g.cancelled) {
+                return;
             }
+            j.populated = true;
             if (MultiCoreConfig.worldgenThreadGenerators) {
                 j.step = "generators";
                 g.name = "generators";
@@ -496,6 +524,77 @@ public final class Workers {
         }
     }
 
+    /** Worldgen thread: the chunk generator's populate step (worldgen.moveFailing: on the server if it broke here). */
+    private static void populateOnThread(Job j, GeneratorGuard.Guard g) {
+        String name = ServerSide.POPULATE + j.generator.getClass().getName();
+        if (!ServerSide.has(name)) {
+            WorldgenThread.enterStructure();
+            try {
+                j.generator.populate(j.x, j.z);
+                return;
+            } catch (RuntimeException | LinkageError | AssertionError | StackOverflowError e) {
+                if (g.cancelled || !MultiCoreConfig.moveFailing) {
+                    throw e;
+                }
+                Thread.interrupted();
+                afterBrokenPopulate();
+                ServerSide.move(name, j.generator.getClass(), WorldgenThread.interrupted(e) ? "chunk population was blocked"
+                        : "chunk population threw " + e.getClass().getSimpleName(), e, null);
+                if (g.touched() != 0) {
+                    Log.LOGGER.warn("Multi-Core: chunk {},{} keeps what its population had placed", j.x, j.z);
+                    return;
+                }
+            } finally {
+                WorldgenThread.release(g);
+                WorldgenThread.exitStructure();
+            }
+        }
+        WorldgenThread.safePoint(g, "runs on the server thread");
+        try {
+            WorldgenThread.onServer(() -> {
+                j.generator.populate(j.x, j.z);
+                return null;
+            });
+        } finally {
+            WorldgenThread.release(g);
+        }
+    }
+
+    /** Server thread: what a job the server gave up on never began. Its blocked step is not run again. */
+    private static void finishAbandoned(Job j) {
+        if (!j.populated) {
+            afterBrokenPopulate();
+            generateWorld(j);
+            return;
+        }
+        List<IWorldGenerator> list;
+        try {
+            @SuppressWarnings("unchecked")
+            List<IWorldGenerator> l = (List<IWorldGenerator>) sortedField.get(null);
+            list = l;
+        } catch (IllegalAccessException e) {
+            list = null;
+        }
+        if (list == null || !MultiCoreConfig.worldgenThreadGenerators) {
+            return;
+        }
+        // Forge's GameRegistry.generateWorld seeds.
+        long worldSeed = j.world.getSeed();
+        Random r = new Random(worldSeed);
+        long xSeed = r.nextLong() >> 2 + 1L;
+        long zSeed = r.nextLong() >> 2 + 1L;
+        long chunkSeed = (xSeed * j.x + zSeed * j.z) ^ worldSeed;
+        for (IWorldGenerator gen : list) {
+            synchronized (j.guard.begun) {
+                if (j.guard.begun.contains(gen)) {
+                    continue;
+                }
+            }
+            r.setSeed(chunkSeed);
+            gen.generate(r, j.x, j.z, j.world, j.generator, j.world.getChunkProvider());
+        }
+    }
+
     /** Server thread: a finished job's held work, then (unless the thread ran them) its generators, then settling. */
     static void commitThreadJob(Job j) {
         GeneratorGuard.Guard g = j.guard;
@@ -507,6 +606,9 @@ public final class Workers {
             }
         }
         committed++;
+        if (j.abandoned) {
+            finishAbandoned(j);
+        }
         if (!MultiCoreConfig.worldgenThreadGenerators) {
             long t0 = System.nanoTime();
             generateWorld(j);

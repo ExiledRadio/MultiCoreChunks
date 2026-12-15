@@ -35,6 +35,8 @@ public final class MultiCoreConfig {
             "chunkSaving.enabled: encode saved chunks' block arrays on worker threads; output unchanged",
             "chunkSaving.fastTicks: index pending block ticks by chunk, so saving a chunk does not walk every pending tick of",
             "  the world; same ticks saved, in the same order",
+            "chunkSaving.fastWrites: write saved chunks to the disk without 1.12's 10 ms pause after each, oldest first; fewer",
+            "  wait in memory, so a crash loses less",
             "chunkSaving.allowedMixins: comma list of other mods' mixin configs to accept on the classes chunk saving reads",
             "terrain.enabled: shape new chunks of vanilla's generators on worker threads; output unchanged",
             "terrain.nether: with terrain.enabled, also the vanilla Nether generator",
@@ -100,6 +102,8 @@ public final class MultiCoreConfig {
             "  blocks of it has changed; same result",
             "light.thread: with Backport Core's light engine on, work its light on a thread of its own; light reads do",
             "  not wait for it (at most a tick behind); chunk sends, saves, unloads and population still do",
+            "fixes.rconOnServerThread: run remote console commands on the server thread, as later versions do (1.12 runs them",
+            "  on the connection's thread, so a backup script's save-all can fail to save chunks or stop the server)",
             "fixes.beaconOnServerThread: run 1.12's beacon color update on the server thread (vanilla uses the HTTP pool,",
             "  which loads chunks off-thread and can race world generation)",
             "worldgen.stages: a chunk is sent only once it and its -x, -z and -x-z neighbors are populated (settled),",
@@ -116,6 +120,8 @@ public final class MultiCoreConfig {
             "  off by default. worldgen.parallelThreads (0 = auto), worldgen.parallelBatch (queued populations that",
             "  start a round at once), worldgen.parallelMargin (chunks around the 2x2 a job may touch),",
             "  worldgen.parallelKeepOrder (overlapping populations keep their order: the same world as without, mostly serial)",
+            "worldgen.moveFailing: a mod's generator that throws or blocks on the worldgen thread runs on the server thread from",
+            "  then on; the list is config/multicore-server-thread.txt. worldgen.stuckSeconds: how long it may block; 0 = no limit",
             "worldgen.threadBiomes: with worldgen.thread, the worldgen thread asks its own copy of a vanilla biome provider",
             "  (same seed and settings, so the same biomes) instead of stopping for the server each time it needs biomes",
             "debug.writeChecker: log any world write that does not come from the server thread",
@@ -147,6 +153,7 @@ public final class MultiCoreConfig {
     public static boolean writeChecker;
     public static boolean footprint;
     public static boolean beaconFix;
+    public static boolean rconFix;
     public static boolean terrain;
     public static boolean terrainNether;
     public static boolean terrainEnd;
@@ -158,6 +165,7 @@ public final class MultiCoreConfig {
     public static boolean stats;
     public static boolean verifyReadAhead;
     public static boolean chunkSaving;
+    public static boolean fastWrites;
     public static boolean verifySave;
     public static boolean lightStats;
     public static boolean lightThread;
@@ -226,6 +234,10 @@ public final class MultiCoreConfig {
     public static boolean worldgenThreadGenerators;
     public static boolean worldgenThreadGenerate;
     public static boolean worldgenThreadReadLoaded;
+    /** worldgen.moveFailing: a generator that throws or blocks on the worldgen thread runs on the server from then on. */
+    public static boolean moveFailing;
+    /** worldgen.stuckSeconds: how long a generator may block on the worldgen thread before it is given up on; 0 = forever. */
+    public static int stuckSeconds;
     /** worldgen.threadBiomes: the worldgen thread asks its own copy of a vanilla biome provider; see WorldgenBiomes. */
     public static boolean worldgenThreadBiomes;
     public static boolean parallelKeepOrder;
@@ -282,7 +294,9 @@ public final class MultiCoreConfig {
         writeChecker = boolValue(p, "debug.writeChecker", false);
         footprint = boolValue(p, "debug.footprint", false);
         beaconFix = boolValue(p, "fixes.beaconOnServerThread", true);
+        rconFix = boolValue(p, "fixes.rconOnServerThread", true);
         chunkSaving = boolValue(p, "chunkSaving.enabled", true);
+        fastWrites = boolValue(p, "chunkSaving.fastWrites", true);
         terrain = boolValue(p, "terrain.enabled", true);
         terrainNether = boolValue(p, "terrain.nether", true);
         terrainEnd = boolValue(p, "terrain.end", true);
@@ -354,6 +368,8 @@ public final class MultiCoreConfig {
         worldgenThreadGenerators = boolValue(p, "worldgen.threadGenerators", true);
         worldgenThreadGenerate = boolValue(p, "worldgen.threadGenerate", true);
         worldgenThreadReadLoaded = boolValue(p, "worldgen.threadReadLoaded", true);
+        moveFailing = boolValue(p, "worldgen.moveFailing", true);
+        stuckSeconds = intValue(p, "worldgen.stuckSeconds", 20);
         worldgenThreadBiomes = boolValue(p, "worldgen.threadBiomes", true);
         parallelThreads = intValue(p, "worldgen.parallelThreads", 0);
         parallelKeepOrder = boolValue(p, "worldgen.parallelKeepOrder", false);
@@ -393,7 +409,22 @@ public final class MultiCoreConfig {
         return ioThreads > 0 ? ioThreads : Math.max(2, Math.min(6, cores / 4));
     }
 
+    private static final java.util.List<String> CHANGED = new java.util.ArrayList<>();
+
+    /** "key=value" for every setting that is not its default. */
+    public static java.util.List<String> changed() {
+        return CHANGED;
+    }
+
     private static int intValue(Properties p, String key, int def) {
+        int v = readInt(p, key, def);
+        if (v != def) {
+            CHANGED.add(key + "=" + v);
+        }
+        return v;
+    }
+
+    private static int readInt(Properties p, String key, int def) {
         String v = p.getProperty(key);
         if (v == null) {
             p.setProperty(key, Integer.toString(def));
@@ -413,6 +444,9 @@ public final class MultiCoreConfig {
             p.setProperty(key, "");
             value = "";
         }
+        if (!value.trim().isEmpty()) {
+            CHANGED.add(key + "=" + value.trim());
+        }
         java.util.Set<String> set = new java.util.HashSet<>();
         for (String a : value.split(",")) {
             if (!a.trim().isEmpty()) {
@@ -428,6 +462,10 @@ public final class MultiCoreConfig {
             p.setProperty(key, Boolean.toString(def));
             return def;
         }
-        return Boolean.parseBoolean(v.trim());
+        boolean b = Boolean.parseBoolean(v.trim());
+        if (b != def) {
+            CHANGED.add(key + "=" + b);
+        }
+        return b;
     }
 }

@@ -27,6 +27,13 @@ public abstract class WorldgenThreadProviderMixin {
         }
     }
 
+    @Inject(method = "saveChunks", at = @At("HEAD"))
+    private void multicore$beforeSave(boolean all, CallbackInfoReturnable<Boolean> cir) {
+        if (all) {
+            com.exiledradio.multicore.population.Workers.beforeSave();
+        }
+    }
+
     @Inject(method = "provideChunk", at = @At("RETURN"))
     private void multicore$provided(int x, int z, CallbackInfoReturnable<Chunk> cir) {
         WorldgenThread.serverProvideReturn();
