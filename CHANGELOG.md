@@ -16,6 +16,8 @@
 - `/multicore status` prints the same, for bug reports.
 - Autosaves, `save-all` and stopping the server now save chunks that were being decorated at that moment, instead
   of skipping them.
+- Fixed a server crash in the Nether with Nether Update Backport 1.4.2 (its light repair, queued from the worldgen
+  thread; "ConcurrentModificationException" in NetherLightRepair).
 - Runs on Cleanroom 0.6.8 and newer (tested on 0.6.8, 0.7.18 and 0.7.20).
 
 ## 0.2.0-beta

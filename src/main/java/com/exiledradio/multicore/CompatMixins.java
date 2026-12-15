@@ -46,6 +46,10 @@ public final class CompatMixins {
             // DeferredPlacement.queue from generators off the server thread (Core 1.8.1 and older queue without a lock).
             configs.add("mixins.multicore.compat.coredeferred.json");
         }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("netherupdatebackport")) {
+            // NetherLightRepair.queue from nether population and chunk loads off the server thread (checked against 1.4.2).
+            configs.add("mixins.multicore.compat.nublight.json");
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }

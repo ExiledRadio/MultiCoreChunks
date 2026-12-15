@@ -276,9 +276,11 @@ public final class Workers {
             decorating.setAccessible(true);
         }
         started = true;
-        Log.LOGGER.info("Multi-Core: worldgen.parallel on: {} population workers, batch {}, margin {}, C&C ore loop {}, "
+        if (MultiCoreConfig.parallel) {
+            Log.LOGGER.info("Multi-Core: worldgen.parallel on: {} population workers, batch {}, margin {}, C&C ore loop {}, "
                 + "Core light {}", threads, MultiCoreConfig.parallelBatch, MultiCoreConfig.parallelMargin,
                 oreHeights != null, lightSync != null);
+        }
     }
 
     public static synchronized void stop() {
