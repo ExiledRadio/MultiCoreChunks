@@ -66,6 +66,11 @@ public final class CompatMixins {
             // DeepDarkPending's waiting map, filled by population (1.4.2 locks it itself).
             configs.add("mixins.multicore.compat.wuthreads.json");
         }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("trickytrialsbackport")
+                && olderThan(mods.version("trickytrialsbackport"), 1, 4, 1)) {
+            // FarmAnimals.tell builds a packet off the server thread (1.4.1 sends it from the server thread itself).
+            configs.add("mixins.multicore.compat.trickythreads.json");
+        }
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }

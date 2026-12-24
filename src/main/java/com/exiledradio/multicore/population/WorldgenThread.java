@@ -53,6 +53,8 @@ public final class WorldgenThread {
     private static final ArrayDeque<Workers.Job> TODO = new ArrayDeque<>();
     private static final ArrayDeque<Workers.Job> DONE = new ArrayDeque<>();
     private static Workers.Job current;
+    /** The server is reading a leased chunk into a packet: no population starts until packetDone. */
+    private static boolean packet;
 
     // Safe point handshake. Guarded by MON.
     private static boolean want;
@@ -174,7 +176,7 @@ public final class WorldgenThread {
      */
     private static void supervise(boolean serverWaits) {
         Thread t = thread;
-        if (t == null || !MultiCoreConfig.moveFailing || MultiCoreConfig.stuckSeconds <= 0 || serving || pumping
+        if (t == null || !MultiCoreConfig.moveFailing || MultiCoreConfig.stuckSeconds <= 0 || serving
                 || Thread.currentThread() != serverThread) {
             return;
         }
@@ -222,11 +224,46 @@ public final class WorldgenThread {
         return false;
     }
 
+    /** Tasks the worldgen thread gave the server ({@link #task}). */
+    private static final java.util.concurrent.ConcurrentLinkedQueue<java.util.concurrent.FutureTask<?>> TASKS =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static long tasksRun;
+
+    /** Worldgen thread: MinecraftServer.callFromMainThread, without the lock the server holds while it runs its tasks. */
+    public static <V> com.google.common.util.concurrent.ListenableFuture<V> task(java.util.concurrent.Callable<V> call) {
+        com.google.common.util.concurrent.ListenableFutureTask<V> t = com.google.common.util.concurrent.ListenableFutureTask.create(call);
+        TASKS.add(t);
+        return t;
+    }
+
+    static boolean hasTasks() {
+        return !TASKS.isEmpty();
+    }
+
+    /** Server thread, start of each tick, before a full save and at the stop: what is queued now, oldest first. */
+    public static void runTasks() {
+        for (int n = TASKS.size(); n > 0; n--) {
+            java.util.concurrent.FutureTask<?> t = TASKS.poll();
+            if (t == null) {
+                return;
+            }
+            tasksRun++;
+            net.minecraft.util.Util.runTask(t, Log.LOGGER);
+            if (interruptedAt == 0) {
+                progressAt = System.nanoTime(); // a thread that waited for it gets its time to go on (a paused game runs none)
+            }
+        }
+    }
+
     /** Tasks given to the server while it waits: a generator is waiting for one of them. */
     private static void runServerTasks() {
         net.minecraft.server.MinecraftServer s = net.minecraftforge.fml.common.FMLCommonHandler.instance().getMinecraftServerInstance();
         if (s == null) {
             return;
+        }
+        runTasks();
+        if (pumping) {
+            return; // inside one of the game's own tasks already: only what the thread itself gave, which is what it waits for
         }
         pumping = true;
         try {
@@ -312,7 +349,7 @@ public final class WorldgenThread {
                     return;
                 }
                 // Paused for a world-data save: only the server's own generation requests run.
-                while (running && GEN_SYNC.isEmpty() && (savePause > 0 || (TODO.isEmpty() && GEN_ASYNC.isEmpty()))) {
+                while (running && GEN_SYNC.isEmpty() && (savePause > 0 || packet || (TODO.isEmpty() && GEN_ASYNC.isEmpty()))) {
                     try {
                         MON.wait(50);
                     } catch (InterruptedException e) {
@@ -345,7 +382,7 @@ public final class WorldgenThread {
                             bj = c;
                         }
                     }
-                    if (bg != null && (bj == null || bgd < bjd)) {
+                    if (bg != null && (bj == null || bgd < bjd && !finishing)) {
                         gen = bg;
                         GEN_ASYNC.remove(bg);
                     } else {
@@ -442,6 +479,9 @@ public final class WorldgenThread {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException("worldgen thread interrupted at a safe point");
+                }
+                if (g.cancelled) {
+                    throw new GivenUp();
                 }
                 if (!granted && told < 3 && System.nanoTime() - t > (10_000_000_000L << told) && serverThread != null) {
                     // Prototype watchdog: the server is stuck (likely on a lock this thread holds).
@@ -780,6 +820,31 @@ public final class WorldgenThread {
         }
     }
 
+    /**
+     * Server thread, a world's own generator is about to work on it (Caves and Cliffs upgrading an old chunk as it loads):
+     * the worldgen thread ends the step it is in and starts none until {@link #generatorDone}, since generators keep their
+     * buffers in fields. In a call the server runs for the worldgen thread that one stands still already.
+     */
+    public static void generatorStart() {
+        if (!serving) {
+            pauseForSave();
+        }
+    }
+
+    public static void generatorDone() {
+        if (!serving) {
+            resumeAfterSave();
+        }
+    }
+
+    /** Server stopping: a save or an upgrade that threw leaves its pause behind, and the stop would wait for good. */
+    static void clearPause() {
+        synchronized (MON) {
+            savePause = 0;
+            MON.notifyAll();
+        }
+    }
+
     /** Server thread: waits until the worldgen thread is out of its populate step (granting its safe points). */
     private static void waitForPopulateStep() {
         long t = System.nanoTime();
@@ -968,6 +1033,73 @@ public final class WorldgenThread {
         return true;
     }
 
+    private static long packetWaits;
+
+    /**
+     * Server thread, a whole-chunk packet is being built, by whoever (holdPacket only asks before 1.12's own sends; Nether
+     * Update's light repair builds one itself): the population writing in the chunk ends first and none starts until
+     * {@link #packetDone}. Else the chunk can grow while it is read: "writerIndex exceeds maxCapacity", a server crash.
+     */
+    public static void packetStart(Chunk chunk) {
+        if (thread == null || serving || Thread.currentThread() != serverThread || !leased(chunk.getWorld(), chunk.x, chunk.z)) {
+            return;
+        }
+        while (true) {
+            synchronized (MON) {
+                if (current == null || current.world != chunk.getWorld() || !current.leaseHas(chunk.x, chunk.z)) {
+                    packet = true;
+                    return;
+                }
+            }
+            packetWaits++;
+            waitForCurrent("a chunk packet");
+        }
+    }
+
+    /** Server thread: the packet is built. */
+    public static void packetDone() {
+        if (thread == null || Thread.currentThread() != serverThread) {
+            return;
+        }
+        synchronized (MON) {
+            if (packet) {
+                packet = false;
+                MON.notifyAll();
+            }
+        }
+    }
+
+    /**
+     * How many populations of a world may be handed over and not begun: about 100 ms of work. Each one leases 4 x 4 chunks,
+     * which are not sent, saved or unloaded until it is committed, and a full save waits for all of them; with hundreds
+     * handed over, chunks beside players stayed away and autosaves froze the server for many seconds.
+     */
+    static int room() {
+        double each = committed == 0 ? 10e6 : Math.max(1e5, THREAD_NANOS.sum() / (double) committed);
+        return (int) Math.max(4, Math.min(64, 100e6 / each));
+    }
+
+    /**
+     * How far from a player the populations of a world are that are handed over and not begun, nearest first. One counts only
+     * against those farther away: the thread takes the nearest work first, generation too, so those a player left behind
+     * stay for long, and must not keep the ones around the player out.
+     */
+    static long[] waiting(World world) {
+        long[] d;
+        int n = 0;
+        synchronized (MON) {
+            d = new long[TODO.size()];
+            for (Workers.Job j : TODO) {
+                if (j.world == world) {
+                    d[n++] = playerDistance(world, j.x, j.z);
+                }
+            }
+        }
+        d = java.util.Arrays.copyOf(d, n);
+        java.util.Arrays.sort(d);
+        return d;
+    }
+
     /** Server thread: an update held by holdPacket, marked dirty again at the next PlayerChunkMap tick. */
     public static void heldUpdate(net.minecraft.server.management.PlayerChunkMap map, net.minecraft.server.management.PlayerChunkMapEntry e) {
         HELD_UPDATES.computeIfAbsent(map, k -> new java.util.ArrayList<>()).add(e);
@@ -1034,14 +1166,50 @@ public final class WorldgenThread {
         }
     }
 
-    private static long saveWaits, saveWaitNanos, saveWaitMax;
+    private static long saveWaits, saveWaitNanos, saveWaitMax, takenBack;
 
-    /** Server thread, before all chunks are saved: every population handed over is finished, so the save has no gaps. */
+    /** Server thread: undoes {@link #hand} for every population not begun. Nothing of them is in the world yet. */
+    private static void takeBack() {
+        java.util.List<Workers.Job> back;
+        synchronized (MON) {
+            back = new java.util.ArrayList<>(TODO);
+            TODO.clear();
+        }
+        for (Workers.Job j : back) {
+            unlease(j);
+            j.lease = null;
+            Workers.putBack(j);
+            takenBack++;
+            handed--;
+        }
+    }
+
+    private static void unlease(Workers.Job j) {
+        Long2IntOpenHashMap m = LEASED.get(j.world);
+        for (int x = j.minX; x <= j.maxX; x++) {
+            for (int z = j.minZ; z <= j.maxZ; z++) {
+                long k = ChunkPos.asLong(x, z);
+                if (m != null && m.addTo(k, -1) <= 1) {
+                    m.remove(k);
+                }
+            }
+        }
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet s = PENDING.get(j.world);
+        if (s != null) {
+            s.remove(ChunkPos.asLong(j.x, j.z));
+        }
+    }
+
+    /**
+     * Server thread, before all chunks are saved: the population that runs is finished; those not begun go back in line, so
+     * their chunks are saved as they are, not decorated yet, and the save does not wait for hundreds of them.
+     */
     static void finishForSave() {
         if (thread == null || serving || isWorldgenThread()) {
             return;
         }
         long t = System.nanoTime();
+        takeBack();
         finishAll();
         t = System.nanoTime() - t;
         saveWaits++;
@@ -1077,6 +1245,7 @@ public final class WorldgenThread {
 
     /** Server thread: the jobs done so far, in order, with their leases given back. */
     static void commitDone() {
+        packetDone();
         while (true) {
             Workers.Job j;
             synchronized (MON) {
@@ -1086,19 +1255,7 @@ public final class WorldgenThread {
                 return;
             }
             long t = System.nanoTime();
-            Long2IntOpenHashMap m = LEASED.get(j.world);
-            for (int x = j.minX; x <= j.maxX; x++) {
-                for (int z = j.minZ; z <= j.maxZ; z++) {
-                    long k = ChunkPos.asLong(x, z);
-                    if (m != null && m.addTo(k, -1) <= 1) {
-                        m.remove(k);
-                    }
-                }
-            }
-            it.unimi.dsi.fastutil.longs.LongOpenHashSet s = PENDING.get(j.world);
-            if (s != null) {
-                s.remove(ChunkPos.asLong(j.x, j.z));
-            }
+            unlease(j);
             if (j.failure != null) {
                 failed++;
                 if (failed <= 20) {
@@ -1127,6 +1284,18 @@ public final class WorldgenThread {
         if (thread == null) {
             return;
         }
+        finishing = true;
+        try {
+            finishHanded();
+        } finally {
+            finishing = false;
+        }
+    }
+
+    /** The server waits for every handed population: none waits behind the generation of new chunks nearer to a player. */
+    private static volatile boolean finishing;
+
+    private static void finishHanded() {
         while (true) {
             boolean idle;
             synchronized (MON) {
@@ -1142,6 +1311,10 @@ public final class WorldgenThread {
                 continue;
             }
             waitForCurrent("finish all");
+            // Populations still in line while the thread generates: that step may ask for the world, or wait for a task,
+            // and no population runs until it ends.
+            answerWaiting();
+            supervise(true);
             synchronized (MON) {
                 if (current == null && !TODO.isEmpty()) {
                     try {
@@ -1157,6 +1330,7 @@ public final class WorldgenThread {
 
     static void stop() {
         finishAll();
+        TASKS.clear();
         synchronized (MON) {
             GEN_ASYNC.clear();
             for (Gen g : GEN_SYNC) {
@@ -1171,24 +1345,40 @@ public final class WorldgenThread {
             MON.notifyAll();
         }
         Thread old = thread;
-        thread = null;
         if (old != null && old != Thread.currentThread()) {
-            // Out of its step before the next server starts one (it would run on with this server's queues).
+            // Out of its step before the next server starts one (it would run on with this server's queues). The terrain it
+            // generates may still ask for the world, or wait for a task: answered here, as in a tick.
+            long end = System.nanoTime() + 30_000_000_000L;
             try {
-                old.join(30_000L);
+                while (old.isAlive() && System.nanoTime() - end < 0) {
+                    answerWaiting();
+                    supervise(true);
+                    old.join(5L);
+                    old = thread; // supervise may have given up on it
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             if (old.isAlive()) {
+                // It may touch nothing more: the next world's thread would share its safe points with it.
+                synchronized (MON) {
+                    if (runningGuard != null) {
+                        runningGuard.cancelled = true;
+                    }
+                    MON.notifyAll();
+                }
                 Log.LOGGER.warn("Multi-Core worldgen thread: still running 30 s after the server stopped");
             }
+            TASKS.clear();
         }
+        thread = null;
         serverThread = null;
         synchronized (MON) {
             current = null;
             currentGen = null;
             TODO.clear();
             DONE.clear();
+            packet = false;
             granted = false;
             want = false;
             structureDepth = 0;
@@ -1465,7 +1655,7 @@ public final class WorldgenThread {
     }
 
     /** Worldgen thread: squared chunk distance from x, z to the world's nearest player (huge with none). */
-    private static long playerDistance(World world, int x, int z) {
+    static long playerDistance(World world, int x, int z) {
         int[] a = PLAYERS.get(world);
         if (a == null) {
             return Long.MAX_VALUE / 2;
@@ -1490,6 +1680,18 @@ public final class WorldgenThread {
             WorldServer w = (WorldServer) e.getKey();
             for (it.unimi.dsi.fastutil.objects.ObjectIterator<Gen> it = e.getValue().values().iterator(); it.hasNext(); ) {
                 Gen g = it.next();
+                boolean there;
+                synchronized (MON) {
+                    there = g.done;
+                }
+                ChunkProviderServer cp = w.getChunkProvider();
+                if (there && (cp.loadedChunks.containsKey(ChunkPos.asLong(g.x, g.z)) || cp.chunkLoader.isChunkGeneratedAt(g.x, g.z))) {
+                    // The chunk came another way meanwhile (made at a safe point, say), so nobody takes this one. Kept, it
+                    // would count towards MAX_REQUESTED for good, and with that many no new land is asked for.
+                    it.remove();
+                    genDropped++;
+                    continue;
+                }
                 if (w.getPlayerChunkMap().getEntry(g.x, g.z) == null) {
                     if (g.ring && (w.getPlayerChunkMap().getEntry(g.x + 1, g.z) != null
                             || w.getPlayerChunkMap().getEntry(g.x, g.z + 1) != null
@@ -1619,11 +1821,11 @@ public final class WorldgenThread {
     public static String stats() {
         StringBuilder b = new StringBuilder(String.format("worldgen.thread: %d handed, %d committed, %d failed; thread busy %.0f ms; "
                         + "safe points %d (worldgen thread waited %.0f ms), granted %d times (server parked %.0f ms, %d server calls run); "
-                        + "server waits for a population %d (%.0f ms, %d before a chunk load), structure entries that waited for a server chunk load %d; server hand %.0f ms, commit %.0f ms; saves skipped %d, unloads skipped %d, chunk packets held %d",
+                        + "server waits for a population %d (%.0f ms, %d before a chunk load), structure entries that waited for a server chunk load %d; server hand %.0f ms, commit %.0f ms; saves skipped %d, unloads skipped %d, chunk packets held %d, packets that waited for a population %d",
                 handed, committed, failed, THREAD_NANOS.sum() / 1e6, SAFE_POINTS.sum(), SAFE_WAIT_NANOS.sum() / 1e6, grants,
                 grantNanos / 1e6, requests, serverWaits, serverWaitNanos / 1e6, generateWaits, structureEntryWaits, handNanos / 1e6, commitNanos / 1e6, skippedSaves,
-                skippedUnloads, heldPackets));
-        b.append(String.format("; full saves that waited for populations %d (%.0f ms, longest %.0f ms)", saveWaits, saveWaitNanos / 1e6, saveWaitMax / 1e6));
+                skippedUnloads, heldPackets, packetWaits));
+        b.append(String.format("; full saves that waited for populations %d (%.0f ms, longest %.0f ms), %d put back in line for them", saveWaits, saveWaitNanos / 1e6, saveWaitMax / 1e6, takenBack));
         if (generating() || genSync + genAsync > 0) {
             b.append(String.format("%n  threadGenerate: %d generated on the thread (%.0f ms), %d asked by players ahead (%d adopted, %d dropped, %d no longer wanted loaded to be saved), "
                             + "%d the server waited for (%.0f ms), %d run inline at a safe point, %d with held world work",
@@ -1634,6 +1836,7 @@ public final class WorldgenThread {
             b.append(String.format("%n  on the server thread: %s; blocked threads given up on %d, server tasks run while waiting %d",
                     ServerSide.list(), gaveUp, serverTasksRun));
         }
+        b.append(String.format("%n  tasks the thread gave the server: %d", tasksRun));
         if (WorldgenBiomes.CALLS.get() > 0) {
             b.append(String.format("%n  threadBiomes: %d calls answered by the thread's own biome provider", WorldgenBiomes.CALLS.get()));
         }

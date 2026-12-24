@@ -41,7 +41,9 @@ Cleanroom runs on a newer Java that uses G1 already.
 - Generates and populates new chunks on a worldgen thread instead of the server thread, including ahead of players.
 - Reads saved chunks from disk on worker threads, ahead of where players are heading.
 - Shapes vanilla overworld, Nether and End terrain on worker threads.
-- Encodes chunk saves on worker threads.
+- Encodes chunk saves on worker threads, and writes them to the disk sooner, so a crash or a power cut loses less.
+- Fixes a Minecraft 1.12.2 bug where a chunk you come back to while it is being saved returns in its older state, or
+  is generated again.
 - Speeds up some per-tick entity work (synced data lookups, path finding, items lying still).
 - On the client, builds the chunks next to you first, and keeps OptiFine's chunk building in step when you fly fast.
 
@@ -116,10 +118,14 @@ worldgen thread and keeps the rest.
 - With the worldgen thread on, a new world isn't generated exactly as it would be without the mod. Biomes
   match, but some blocks placed while chunks are decorated can differ, because chunks are populated in a
   different order.
+- In packs that load Mixin through MixinBootstrap instead of MixinBooter, such as RLCraft 2.9, Multi-Core Chunks works but
+  its tweaks to other mods are off.
+- It doesn't raise your FPS. New land shows sooner, and the server side stops lagging.
 
 ## Reporting bugs
 
-Open an issue with your `logs/latest.log`, your `config/multicore.properties`, and your mod list.
+Open an issue with your `logs/latest.log`, your `config/multicore.properties`, the output of `/multicore status`, your
+mod list, and whether you're on Forge or Cleanroom.
 
 ## For other mods
 
@@ -130,8 +136,8 @@ Open an issue with your `logs/latest.log`, your `config/multicore.properties`, a
 ## Building
 
 Java 25 in `JAVA_HOME`, then `./gradlew build --no-configuration-cache`. The build targets Java 8 bytecode so the jar also runs on Forge.
-The compat modules compile against two jars that aren't in the
-repo: Update Aquatic Backport 1.3.1 and Open Terrain Generator 1.12.2 v9.7, copied into `libs-compile/`.
+The compat modules compile against jars that aren't in the
+repo, copied into `libs-compile/`; `build.gradle` names each one and its version.
 
 ## License
 

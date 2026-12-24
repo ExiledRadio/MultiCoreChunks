@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.1-beta
+
+- Fixed missing chunks in new land: holes of 2 x 2 chunks that stayed until you left and came back.
+- Fixed chunks that stayed missing after several players flew at once. They now fill in once the players stop.
+- Autosaves no longer freeze a busy server for several seconds. With 4 players flying, the longest pause went from 8 to 12
+  seconds down to 1 to 2.
+- Fixed server hangs when the server and a mod's world generator waited for each other, also while saving or when you left
+  the world, for example with Biomes O' Plenty.
+- Fixed a server crash, and missing blocks below y 0, when Caves & Cliffs Backport upgrades an old world (y 0 to 255) with
+  Multi-Core Chunks installed ("The value 50 is not in the specified inclusive range of 0 to 15"; the first number varies).
+  Chunks that were damaged before are not repaired.
+- Fixed a server crash while chunks are sent to players ("exceeds maxCapacity").
+- Fixed chunks going back to an older state, or generating again over what was there, when you came back to them while
+  they were being saved. Minecraft 1.12.2 has this bug by itself.
+- Fixed a crash on launch in packs such as RLCraft Dregora ("NBTTagListMixin was loaded too early").
+- Fixed kicks and missing animals with Tricky Trials Backport 1.4.0.
+- Less memory used after a restart in worlds with many structures.
+
 ## 0.3.0-beta
 
 - Fixed a memory leak on servers and in single player: chunks a player had left could stay loaded until the

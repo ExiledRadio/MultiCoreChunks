@@ -33,6 +33,9 @@ public final class ServerSide {
     static final String POPULATE = "populate:";
     static final String GENERATE = "generate:";
 
+    /** Ends each line since 1.0.0; the lines without it are from before. */
+    private static final String BY = ", by Multi-Core ";
+
     private static final Path FILE = Paths.get("config", "multicore-server-thread.txt");
     private static final Set<String> NAMES = ConcurrentHashMap.newKeySet();
     /** Moved since the start, with the reason. Guarded by itself. */
@@ -51,12 +54,25 @@ public final class ServerSide {
             return;
         }
         try {
+            List<String> keep = new ArrayList<>();
+            List<String> again = new ArrayList<>();
             for (String s : new String(Files.readAllBytes(FILE), StandardCharsets.UTF_8).split("\\R")) {
                 int c = s.indexOf('#');
                 String n = (c < 0 ? s : s.substring(0, c)).trim();
+                if (!n.isEmpty() && c >= 0 && s.indexOf(" was blocked", c) > 0 && s.indexOf(BY, c) < 0) {
+                    again.add(n);
+                    continue;
+                }
+                keep.add(s);
                 if (!n.isEmpty()) {
                     NAMES.add(n);
                 }
+            }
+            if (!again.isEmpty()) {
+                // Up to 0.3.0-beta the server and the worldgen thread could block each other over the server's task queue
+                // (WorldgenThreadTasksMixin); whichever generator ran then was moved here through no fault of its own.
+                Files.write(FILE, keep, StandardCharsets.UTF_8);
+                Log.LOGGER.info("Multi-Core: off the server thread again, blocked by a fault of an earlier Multi-Core: {}", again);
             }
         } catch (IOException e) {
             Log.LOGGER.warn("Multi-Core: could not read {}", FILE, e);
@@ -101,7 +117,8 @@ public final class ServerSide {
                     out.add("# World generators Multi-Core runs on the server thread, because they broke on its worldgen thread.");
                     out.add("# Remove a line to let Multi-Core try that one again at the next start.");
                 }
-                out.add(name + "  # " + line.replaceAll("\\s+", " "));
+                out.add(name + "  # " + line.replaceAll("\\s+", " ") + BY + net.minecraftforge.fml.common.Loader.instance().getIndexedModList()
+                        .get("multicore").getVersion());
                 Files.write(FILE, out, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE,
                         java.nio.file.StandardOpenOption.APPEND);
             } catch (IOException e) {

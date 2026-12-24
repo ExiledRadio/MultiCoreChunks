@@ -36,7 +36,8 @@ public final class MultiCoreConfig {
             "chunkSaving.fastTicks: index pending block ticks by chunk, so saving a chunk does not walk every pending tick of",
             "  the world; same ticks saved, in the same order",
             "chunkSaving.fastWrites: write saved chunks to the disk without 1.12's 10 ms pause after each, oldest first; fewer",
-            "  wait in memory, so a crash loses less",
+            "  wait in memory, so a crash loses less. Also closes a gap in 1.12: a chunk loaded again at the moment it was being",
+            "  written came back in its older state, or was generated again",
             "chunkSaving.allowedMixins: comma list of other mods' mixin configs to accept on the classes chunk saving reads",
             "terrain.enabled: shape new chunks of vanilla's generators on worker threads; output unchanged",
             "terrain.nether: with terrain.enabled, also the vanilla Nether generator",
@@ -104,6 +105,8 @@ public final class MultiCoreConfig {
             "  not wait for it (at most a tick behind); chunk sends, saves, unloads and population still do",
             "fixes.rconOnServerThread: run remote console commands on the server thread, as later versions do (1.12 runs them",
             "  on the connection's thread, so a backup script's save-all can fail to save chunks or stop the server)",
+            "fixes.shareNbtKeys: names read from saved data are shared instead of kept once per entry; less memory in worlds",
+            "  with much explored land. Off by itself where LoliASM, Censored ASM or FermiumASM does the same",
             "fixes.unloadUnwatchedChunks: every 30 s, queue to unload loaded chunks no player can see and Forge does not",
             "  hold (1.12 never unloads a chunk a light check or a mod loaded outside every view; later versions do)",
             "fixes.beaconOnServerThread: run 1.12's beacon color update on the server thread (vanilla uses the HTTP pool,",
@@ -156,6 +159,7 @@ public final class MultiCoreConfig {
     public static boolean footprint;
     public static boolean beaconFix;
     public static boolean rconFix;
+    public static boolean shareNbtKeys;
     public static boolean unloadUnwatched;
     public static boolean terrain;
     public static boolean terrainNether;
@@ -298,6 +302,7 @@ public final class MultiCoreConfig {
         footprint = boolValue(p, "debug.footprint", false);
         beaconFix = boolValue(p, "fixes.beaconOnServerThread", true);
         rconFix = boolValue(p, "fixes.rconOnServerThread", true);
+        shareNbtKeys = boolValue(p, "fixes.shareNbtKeys", true);
         unloadUnwatched = boolValue(p, "fixes.unloadUnwatchedChunks", true);
         chunkSaving = boolValue(p, "chunkSaving.enabled", true);
         fastWrites = boolValue(p, "chunkSaving.fastWrites", true);

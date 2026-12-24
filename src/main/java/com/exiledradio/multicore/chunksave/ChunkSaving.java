@@ -127,6 +127,10 @@ public final class ChunkSaving {
     }
 
     private static boolean checkClasses() {
+        if (!DeferredList.class.isAssignableFrom(NBTTagList.class)) {
+            Log.LOGGER.warn("Multi-Core: chunk saving stays vanilla; NBTTagList was loaded before it could be patched");
+            return false;
+        }
         List<String> found = new ArrayList<>();
         for (String c : CLASSES) {
             String foreign = TerrainSafety.foreignMixins(c, Job.CHUNK_SAVING, MultiCoreConfig.chunkSavingAllowedMixins);

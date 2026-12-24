@@ -10,13 +10,15 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * chunkSaving.fastWrites: what the File IO thread did. 1.12 writes saved chunks one at a time in random order and
- * sleeps 10 ms after each; a crash loses all that still wait. See the mixins in mixin.writes.
+ * sleeps 10 ms after each; a crash loses all that still wait. See {@link WriteQueue} and the mixins in mixin.writes.
  */
 public final class ChunkWrites {
 
     private static final AtomicLong WRITTEN = new AtomicLong();
     private static final AtomicInteger MOST = new AtomicInteger();
     private static final AtomicLong KEPT = new AtomicLong();
+    private static final AtomicLong LOADED = new AtomicLong();
+    private static final AtomicLong RETRIED = new AtomicLong();
     /** Set by a chunk write, cleared by the pause after it: only then is the pause skipped. File IO thread. */
     private static volatile boolean wrote;
 
@@ -28,6 +30,14 @@ public final class ChunkWrites {
         if (whileWritten) {
             KEPT.incrementAndGet();
         }
+    }
+
+    static void retried() {
+        RETRIED.incrementAndGet();
+    }
+
+    public static void loadedWaiting() {
+        LOADED.incrementAndGet();
     }
 
     public static void writing() {
@@ -44,6 +54,7 @@ public final class ChunkWrites {
     }
 
     public static String stats() {
-        return "chunk writes " + WRITTEN.get() + ", most waiting " + MOST.get() + ", saved again while being written " + KEPT.get();
+        return "chunk writes " + WRITTEN.get() + ", most waiting " + MOST.get() + ", saved again while being written " + KEPT.get()
+                + ", loaded before they were written " + LOADED.get() + ", tried again " + RETRIED.get();
     }
 }

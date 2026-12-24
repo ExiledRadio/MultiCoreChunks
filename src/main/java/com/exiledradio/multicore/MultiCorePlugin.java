@@ -113,7 +113,9 @@ public class MultiCorePlugin implements IFMLLoadingPlugin {
     @Override
     public String[] getASMTransformerClass() {
         // Forge's block snapshot capture, per thread off the server's (see SnapshotFields).
-        return new String[] {"com.exiledradio.multicore.asm.SnapshotTransformer"};
+        // NBTTagList: the wait for a saved chunk's sections (a transformer, as other coremods load the class before Mixin is ready).
+        return new String[] {"com.exiledradio.multicore.asm.SnapshotTransformer", "com.exiledradio.multicore.asm.TagListTransformer",
+                "com.exiledradio.multicore.asm.NbtKeyTransformer"};
     }
 
     @Override

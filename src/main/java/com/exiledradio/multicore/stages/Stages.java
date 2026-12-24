@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 
 import com.exiledradio.multicore.Log;
+import com.exiledradio.multicore.population.WorldgenThread;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.server.management.PlayerChunkMapEntry;
@@ -25,7 +26,7 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.gen.ChunkProviderServer;
 
 /**
- * worldgen.stages (P7 W0, off by default). A chunk is SETTLED once it and its -x, -z and -x-z neighbors are populated:
+ * worldgen.stages (P7 W0). A chunk is SETTLED once it and its -x, -z and -x-z neighbors are populated:
  * those are the four 1.12 populations that write into it (population of x, z writes into x..x+1, z..z+1). Until then
  * it is not sent to players, and Backport Core (lighting.deferGenLight) skips its per-block light and lights it once
  * when it settles. A chunk stays settled until it unloads.
@@ -68,22 +69,36 @@ public final class Stages {
     }
 
     private static boolean populated(ChunkProviderServer p, int cx, int cz) {
-        Chunk c = p.getLoadedChunk(cx, cz);
+        // Not getLoadedChunk: it takes a chunk off the unload queue, and this runs every tick for a held chunk.
+        Chunk c = p.loadedChunks.get(ChunkPos.asLong(cx, cz));
         // P8.3: a population handed to the worldgen thread counts once committed.
-        return c != null && c.isTerrainPopulated() && !com.exiledradio.multicore.population.WorldgenThread.pending(c.getWorld(), cx, cz);
+        return c != null && c.isTerrainPopulated() && !WorldgenThread.pending(c.getWorld(), cx, cz);
     }
 
     /** TAIL of {@code Chunk.populate(IChunkProvider, IChunkGenerator)} (every chunk load and generation). */
     public static void afterPopulate(Chunk chunk) {
         World world = chunk.getWorld();
         if (!serverThread(world)) {
+            // A generator on the worldgen thread that touches an unloaded chunk loads it there, with the server parked
+            // (GeneratorGuard.provide). The server thread looks at it at its next tick; without that the mark was lost and
+            // the chunk held for as long as its player stood there.
+            if (world instanceof WorldServer) {
+                ELSEWHERE.add(chunk);
+            }
             return;
         }
+        around((WorldServer) world, chunk);
+    }
+
+    private static final java.util.Queue<Chunk> ELSEWHERE = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static long elsewhere;
+
+    private static void around(WorldServer world, Chunk chunk) {
         // Its load may have run the populations of itself and its -x, -z, -x-z neighbors, which write into the
         // 3 x 3 around it: any of those may have settled.
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
-                trySettle((WorldServer) world, chunk.x + dx, chunk.z + dz);
+                trySettle(world, chunk.x + dx, chunk.z + dz);
             }
         }
     }
@@ -117,12 +132,13 @@ public final class Stages {
 
     public static void worldUnloaded(World world) {
         SETTLED.remove(world);
+        RESEND.remove(world);
+        ELSEWHERE.removeIf(c -> c.getWorld() == world);
     }
 
     /**
      * HEAD of {@code PlayerChunkMapEntry.sendToPlayers}: true holds the send. A chunk that is populated but not settled
-     * because a -x / -z / -x-z neighbor is not loaded has that neighbor loaded or generated (a few a tick), so the
-     * chunks on those edges of the view can settle; vanilla only sends chunks whose 3 x 3 is loaded anyway.
+     * has what it waits for loaded or generated (ring, a few a tick), and is sent after 5 s (2 s near a player) whatever happens.
      */
     public static boolean holdSend(PlayerChunkMapEntry entry) {
         Chunk chunk = entry.getChunk();
@@ -142,6 +158,49 @@ public final class Stages {
             return false;
         }
         WorldServer ws = (WorldServer) world;
+        // Worked out again on every try: the marks are set when a population ends, and one missed must not hold the
+        // chunk for as long as the player stands there.
+        trySettle(ws, chunk.x, chunk.z);
+        // Without light 1.12 does not send it whatever its neighbors are, so nothing is loaded for it; unless Backport Core
+        // lights chunks when they settle.
+        if (!isSettled(world, chunk.x, chunk.z) && (coreLinked || chunk.isPopulated())) {
+            ring(ws, chunk);
+        }
+        // What was loaded may have settled it (its population's RETURN ran inside provideChunk).
+        if (isSettled(world, chunk.x, chunk.z)) {
+            checkSend(ws, chunk);
+            Delay.released(entry, chunk);
+            return false;
+        }
+        LongOpenHashSet early = RESEND.get(world);
+        if (early != null && early.contains(ChunkPos.asLong(chunk.x, chunk.z))) {
+            // Given up on already, and 1.12 or a lease kept it back that time.
+            return false;
+        }
+        long waited = Delay.held(entry);
+        // Closest distance: within 8 chunks a hole is seen at once.
+        if (chunk.isPopulated() && waited > (entry.getClosestPlayerDistance() <= 128.0 * 128.0 ? LONGEST_HOLD_NEAR : LONGEST_HOLD)) {
+            // Sent as 1.12 sends it, now; and once more when it settles, for its light and late decorations.
+            if (RESEND.computeIfAbsent(world, w -> new LongOpenHashSet()).add(ChunkPos.asLong(chunk.x, chunk.z)) && gaveUp++ < 10) {
+                Log.LOGGER.info("Multi-Core stages: chunk {},{} in dimension {} sent before its neighbors are finished, after {} ms ({})",
+                        chunk.x, chunk.z, ws.provider.getDimension(), waited / 1_000_000L, neighbors(ws, chunk));
+            }
+            Delay.released(entry, chunk);
+            return false;
+        }
+        sendsHeld++;
+        return true;
+    }
+
+    private static boolean coreLinked;
+    private static final long LONGEST_HOLD = 5_000_000_000L;
+    private static final long LONGEST_HOLD_NEAR = 2_000_000_000L;
+    private static long gaveUp, resent;
+    /** Chunks sent before they settled, per world: sent again when they do. */
+    private static final Map<World, LongOpenHashSet> RESEND = new WeakHashMap<>();
+
+    /** Loads, or has generated, the -x / -z / -x-z neighbors of a held chunk that are not loaded (the edge of view). */
+    private static void ring(WorldServer ws, Chunk chunk) {
         ChunkProviderServer p = ws.getChunkProvider();
         long tick = ws.getTotalWorldTime();
         if (ringWorld != ws || ringTick != tick) {
@@ -151,33 +210,71 @@ public final class Stages {
         }
         for (int dx = -1; dx <= 0; dx++) {
             for (int dz = -1; dz <= 0; dz++) {
-                if ((dx != 0 || dz != 0) && p.getLoadedChunk(chunk.x + dx, chunk.z + dz) == null && ringUsed < RING_PER_TICK) {
-                    // Not generated yet: asked of the worldgen thread, never waited for here (the send stays held).
-                    if (com.exiledradio.multicore.population.WorldgenThread.askForRing(ws, chunk.x + dx, chunk.z + dz)) {
-                        ringAsked++;
-                        continue;
-                    }
-                    ringUsed++;
-                    ringLoaded++;
-                    Chunk ring = p.provideChunk(chunk.x + dx, chunk.z + dz);
-                    // Outside every view, so the player chunk map never unloads it: queued here, or each flight
-                    // leaves a trail of loaded chunks behind it (heap and ticking grow without end). Leased chunks are
-                    // kept by skipUnload; one asked for again before the unload is taken back off the queue.
-                    if (ring != null && ws.getPlayerChunkMap().getEntry(ring.x, ring.z) == null) {
-                        p.queueUnload(ring);
-                        ringQueued++;
-                    }
+                int x = chunk.x + dx, z = chunk.z + dz;
+                if (ringUsed >= RING_PER_TICK || p.loadedChunks.containsKey(ChunkPos.asLong(x, z))) {
+                    continue;
+                }
+                // Not generated yet: asked of the worldgen thread, never waited for here (the send stays held).
+                if (WorldgenThread.askForRing(ws, x, z)) {
+                    ringAsked++;
+                    continue;
+                }
+                ringUsed++;
+                ringLoaded++;
+                Chunk ring = p.provideChunk(x, z);
+                // Outside every view, so the player chunk map never unloads it: queued here, or each flight leaves a trail
+                // of loaded chunks behind it (heap and ticking grow without end). Leased chunks are kept by skipUnload; one
+                // asked for again before the unload is taken back off the queue.
+                if (ring != null && ws.getPlayerChunkMap().getEntry(ring.x, ring.z) == null) {
+                    p.queueUnload(ring);
+                    ringQueued++;
                 }
             }
         }
-        // The neighbors loaded may have settled it (their population TAIL ran inside provideChunk).
-        if (isSettled(world, chunk.x, chunk.z)) {
-            checkSend(ws, chunk);
-            Delay.released(entry, chunk);
-            return false;
+    }
+
+    private static String neighbors(WorldServer ws, Chunk chunk) {
+        StringBuilder b = new StringBuilder();
+        for (int dx = -1; dx <= 0; dx++) {
+            for (int dz = -1; dz <= 0; dz++) {
+                Chunk n = ws.getChunkProvider().loadedChunks.get(ChunkPos.asLong(chunk.x + dx, chunk.z + dz));
+                b.append(b.length() == 0 ? "" : ", ").append(dx).append(',').append(dz).append(' ').append(n == null ? "not loaded"
+                        : WorldgenThread.pending(ws, n.x, n.z) ? "being decorated" : n.isTerrainPopulated() ? "done" : "not decorated");
+            }
         }
-        sendsHeld++;
-        return true;
+        return b.toString();
+    }
+
+    /** Server thread, start of a world tick: chunks sent before they settled that have settled since are sent again. */
+    public static void tick(WorldServer world) {
+        for (Chunk c; (c = ELSEWHERE.poll()) != null; ) {
+            elsewhere++;
+            around((WorldServer) c.getWorld(), c);
+        }
+        LongOpenHashSet again = RESEND.get(world);
+        if (again == null || again.isEmpty()) {
+            return;
+        }
+        for (it.unimi.dsi.fastutil.longs.LongIterator it = again.iterator(); it.hasNext(); ) {
+            long k = it.nextLong();
+            int x = (int) k;
+            int z = (int) (k >> 32);
+            PlayerChunkMapEntry e = world.getPlayerChunkMap().getEntry(x, z);
+            if (e == null || e.getChunk() == null) {
+                it.remove();
+                continue;
+            }
+            trySettle(world, x, z);
+            if (!isSettled(world, x, z) || !e.isSentToPlayers() || WorldgenThread.holdPacket(e.getChunk())) {
+                continue;
+            }
+            it.remove();
+            resent++;
+            e.hasPlayerMatching(p -> {
+                e.sendToPlayer(p);
+                return false;
+            });
+        }
     }
 
     private static long sendsChecked, sendsStale, sendsEmpty;
@@ -230,7 +327,9 @@ public final class Stages {
         }
         return "worldgen.stages settled=" + settledCount + " tracked=" + tracked + " sendsHeld=" + sendsHeld
                 + " sendsChecked=" + sendsChecked + " stale=" + sendsStale + " empty=" + sendsEmpty + "; " + Delay.report()
-                + " ringLoaded=" + ringLoaded + " ringAsked=" + ringAsked + " ringQueuedToUnload=" + ringQueued;
+                + " ringLoaded=" + ringLoaded + " ringAsked=" + ringAsked + " ringQueuedToUnload=" + ringQueued
+                + " sentBeforeSettled=" + gaveUp + " sentAgain=" + resent
+                + " loadedOnTheWorldgenThread=" + elsewhere;
     }
 
     /** Hands Backport Core the settle test and listener when its light engine can defer generation light. */
@@ -246,6 +345,7 @@ public final class Stages {
                     MethodType.methodType(void.class, World.class, int.class, int.class));
             java.util.function.BiPredicate<World, Long> test = (w, k) -> isSettled(w, (int) (long) k, (int) (k >> 32));
             use.invoke(test);
+            coreLinked = true;
             addListener((w, pos) -> {
                 try {
                     settled.invoke((World) w, pos.x, pos.z);
@@ -294,6 +394,12 @@ public final class Stages {
             if (chunk != null && chunk.isTerrainPopulated() && t[2] == 0) {
                 t[2] = now;
             }
+        }
+
+        /** Since the entry's chunk was first seen populated and not sent. */
+        static long held(PlayerChunkMapEntry entry) {
+            long[] t = T.get(entry);
+            return t == null || t[2] == 0 ? 0 : System.nanoTime() - t[2];
         }
 
         static void released(PlayerChunkMapEntry entry, Chunk chunk) {

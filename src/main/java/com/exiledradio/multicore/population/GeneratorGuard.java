@@ -556,6 +556,13 @@ public final class GeneratorGuard {
      */
     public static Object provide(ChunkProviderServer provider, int x, int z, boolean load) {
         Guard g = active();
+        if (g == null) {
+            // Most lookups: a loaded chunk, no guarded run. 1.12's answer (loadChunk's too), without the marks below.
+            Chunk there = provider.getLoadedChunk(x, z);
+            if (there != null) {
+                return there;
+            }
+        }
         if (g == null || g.threadJob == null || provider.world != g.world) {
             chunk(provider, x, z);
             boolean marked = false;
@@ -670,6 +677,14 @@ public final class GeneratorGuard {
         Guard g = active();
         if (g != null && g.threadJob != null) {
             WorldgenThread.safePoint(g, "entity search");
+        }
+    }
+
+    /** Mod packet channels on the worldgen thread: FML's are not thread-safe, so the packet waits for a safe point. */
+    public static void modPacket() {
+        Guard g = active();
+        if (g != null && g.threadJob != null) {
+            WorldgenThread.safePoint(g, "mod packet");
         }
     }
 

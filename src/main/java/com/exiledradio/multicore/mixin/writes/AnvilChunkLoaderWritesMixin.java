@@ -5,53 +5,74 @@
 
 package com.exiledradio.multicore.mixin.writes;
 
-import java.util.Map;
-import java.util.Queue;
-import java.util.concurrent.ConcurrentLinkedQueue;
-
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.exiledradio.multicore.chunksave.ChunkWrites;
+import com.exiledradio.multicore.chunksave.WriteQueue;
 
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.World;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 
-/**
- * chunkSaving.fastWrites: saved chunks are written in the order they were saved (1.12 takes any), and a chunk saved
- * again while its last save is being written is written again (1.12 drops the newer save).
- */
+/** chunkSaving.fastWrites: saved chunks are written through a {@link WriteQueue}. */
 @Mixin(AnvilChunkLoader.class)
 public abstract class AnvilChunkLoaderWritesMixin {
 
+    @Shadow(remap = false)
+    protected abstract Object[] checkedReadChunkFromNBT__Async(World world, int x, int z, NBTTagCompound compound);
+
     @Unique
-    private final Queue<ChunkPos> multicore$order = new ConcurrentLinkedQueue<>();
+    private volatile WriteQueue multicore$writes;
 
-    @Inject(method = "addChunkToPending", at = @At("HEAD"))
-    private void multicore$queue(ChunkPos pos, NBTTagCompound compound, CallbackInfo ci) {
-        AnvilChunkLoaderWritesAccessor self = (AnvilChunkLoaderWritesAccessor) this;
-        Map<ChunkPos, NBTTagCompound> waiting = self.multicore$waitingWrites();
-        if (waiting.put(pos, compound) == null) {
-            multicore$order.add(pos);
-        }
-        ChunkWrites.queued(waiting.size(), self.multicore$runningWrites().contains(pos));
-    }
-
-    @ModifyVariable(method = "writeNextIO", at = @At("STORE"), ordinal = 0)
-    private ChunkPos multicore$oldest(ChunkPos any) {
-        ChunkWrites.writing();
-        Map<ChunkPos, NBTTagCompound> waiting = ((AnvilChunkLoaderWritesAccessor) this).multicore$waitingWrites();
-        ChunkPos p;
-        while ((p = multicore$order.poll()) != null) {
-            if (waiting.containsKey(p)) {
-                return p;
+    @Unique
+    private WriteQueue multicore$writes() {
+        WriteQueue q = multicore$writes;
+        if (q == null) {
+            synchronized (this) {
+                q = multicore$writes;
+                if (q == null) {
+                    AnvilChunkLoaderWritesAccessor self = (AnvilChunkLoaderWritesAccessor) this;
+                    q = new WriteQueue(self.multicore$waitingWrites(), self.multicore$runningWrites());
+                    multicore$writes = q;
+                }
             }
         }
-        return any;
+        return q;
+    }
+
+    /** Vanilla goes on: it puts the same tag again unless the chunk is being written, and wakes the IO thread. */
+    @Inject(method = "addChunkToPending", at = @At("HEAD"))
+    private void multicore$queue(ChunkPos pos, NBTTagCompound compound, CallbackInfo ci) {
+        multicore$writes().add(pos, compound);
+    }
+
+    /** With nothing waiting vanilla answers (and logs the end of a flush). */
+    @Inject(method = "writeNextIO", at = @At("HEAD"), cancellable = true)
+    private void multicore$write(CallbackInfoReturnable<Boolean> cir) {
+        AnvilChunkLoaderWritesAccessor self = (AnvilChunkLoaderWritesAccessor) this;
+        if (!self.multicore$waitingWrites().isEmpty()) {
+            multicore$writes().next(self::multicore$writeChunkData);
+            cir.setReturnValue(true);
+        }
+    }
+
+    /**
+     * A chunk loaded while its save still waits gets a copy of the tag: 1.12 hands out the waiting tag itself, whose
+     * light arrays and tile entity data the loaded chunk then changes while the IO thread writes them.
+     */
+    @Inject(method = "loadChunk__Async", remap = false, at = @At("HEAD"), cancellable = true)
+    private void multicore$loadWaiting(World world, int x, int z, CallbackInfoReturnable<Object[]> cir) {
+        NBTTagCompound tag = ((AnvilChunkLoaderWritesAccessor) this).multicore$waitingWrites().get(new ChunkPos(x, z));
+        if (tag != null) {
+            ChunkWrites.loadedWaiting();
+            cir.setReturnValue(checkedReadChunkFromNBT__Async(world, x, z, WriteQueue.copy(tag)));
+        }
     }
 }

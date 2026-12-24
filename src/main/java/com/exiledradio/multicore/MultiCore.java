@@ -245,6 +245,9 @@ public class MultiCore {
 
     @SubscribeEvent
     public void worldTick(TickEvent.WorldTickEvent event) {
+        if (MultiCoreConfig.stages && event.phase == TickEvent.Phase.START && !event.world.isRemote) {
+            com.exiledradio.multicore.stages.Stages.tick((net.minecraft.world.WorldServer) event.world);
+        }
         if (event.phase == TickEvent.Phase.START && !event.world.isRemote
                 && com.exiledradio.multicore.population.Workers.enabled()) {
             com.exiledradio.multicore.population.Workers.drain((net.minecraft.world.WorldServer) event.world);
@@ -259,6 +262,9 @@ public class MultiCore {
             } else {
                 com.exiledradio.multicore.genahead.GenAhead.tickEnd(net.minecraftforge.fml.common.FMLCommonHandler.instance().getMinecraftServerInstance());
             }
+        }
+        if (event.phase == TickEvent.Phase.START && MultiCoreConfig.worldgenThread) {
+            com.exiledradio.multicore.population.WorldgenThread.runTasks();
         }
         if (event.phase == TickEvent.Phase.END && MultiCoreConfig.worldgenThread) {
             com.exiledradio.multicore.population.WorldgenThread.serverSafePoint();

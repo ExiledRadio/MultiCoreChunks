@@ -77,6 +77,8 @@ dependencies {
     compileOnly files('libs-compile/Backport-NetherUpdate-1.4.2.jar')
     // Village & Pillage 2.9.2, Trails & Tales 1.2.2 and Buzzy Bees 1.4.2 for the familythreads compat; copy them into libs-compile/.
     compileOnly files('libs-compile/Backport-VillageAndPillage-2.9.2.jar', 'libs-compile/Backport-TrailsAndTales-1.2.2.jar', 'libs-compile/Backport-BuzzyBees-1.4.2.jar', 'libs-compile/Backport-WildUpdate-1.4.1.jar')
+    // Tricky Trials 1.4.0, the last version whose FarmAnimals.tell sends from any thread; copy it into libs-compile/.
+    compileOnly files('libs-compile/Backport-TrickyTrials-1.4.0.jar')
     // Open Terrain Generator 1.12.2 v9.7 (MIT), the jar Dregora ships; copy it into libs-compile/ to build.
     compileOnly files('libs-compile/OpenTerrainGenerator-1.12.2-v9.7.jar')
     // Alfheim 1.6, the jar Dregora ships, for the debug.lightStats mixin; copy it into libs-compile/ to build.

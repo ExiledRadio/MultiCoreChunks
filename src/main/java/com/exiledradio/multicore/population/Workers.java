@@ -87,6 +87,9 @@ public final class Workers {
         /** P8.3: the lease (2 x 2 plus worldgen.parallelMargin), its chunks taken when handed over. */
         int minX, minZ, maxX, maxZ;
         Chunk[] lease;
+        /** World time at which it first waited for margin chunks, or -1. */
+        long waitsSince = -1;
+        long distance;
         /** The server gave up waiting for this job (its generator blocked): what is left of it runs at commit. */
         boolean abandoned;
         boolean populated;
@@ -149,6 +152,8 @@ public final class Workers {
     private static Field decorating;
 
     // Counters.
+    private static long edgeJobs;
+    private static long reloaded;
     private static long jobs, rounds, drains, committed, escaped, dropped, handedOff, nestedPlain, onServer, genEscapes, onWorkers;
     private static long waitNanos, commitNanos, rerunNanos, restNanos, lightNanos;
     private static final AtomicLong WORK_NANOS = new AtomicLong();
@@ -284,8 +289,13 @@ public final class Workers {
     }
 
     public static synchronized void stop() {
+        WorldgenThread.clearPause();
         drainAll();
         if (threadMode()) {
+            for (int i = 0; i < 20 && WorldgenThread.hasTasks(); i++) {
+                WorldgenThread.runTasks();
+                drainAll();
+            }
             WorldgenThread.stop();
         }
         started = false;
@@ -321,7 +331,11 @@ public final class Workers {
         }
         LinkedHashMap<Long, Job> q = QUEUES.computeIfAbsent(w, k -> new LinkedHashMap<>());
         long key = ChunkPos.asLong(chunk.x, chunk.z);
-        if (!q.containsKey(key)) {
+        Job queued = q.get(key);
+        if (queued == null || queued.chunk != chunk) {
+            // Unloaded and loaded again before its turn: the queued job is the old copy's. Kept, it was dropped at the
+            // next hand-over and nothing asked for this copy's population again: never decorated, so never sent.
+            reloaded += queued == null ? 0 : 1;
             q.put(key, new Job(w, chunk, generator));
         }
         return true;
@@ -370,6 +384,44 @@ public final class Workers {
      * finished, then hands over every queued population whose lease is loaded, in queue order. With all, waits until
      * the thread has run everything (handing over again whatever commits queued).
      */
+    /** Chunks findLost saw last time, per world. */
+    private static final Map<World, java.util.Set<Chunk>> LOST = new java.util.WeakHashMap<>();
+    private static long rescued;
+
+    /**
+     * Every 5 s: a chunk in a player's view that is not decorated, though its 2 x 2 is loaded and no population of it is
+     * queued or running, gets one. 1.12 never has such a chunk (whichever of the 2 x 2 loads last decorates it), and nothing
+     * would ask again: a hole of four chunks for as long as someone stays. Seen in a player's world (2026-12-23). Only one
+     * found twice in a row counts.
+     */
+    private static void findLost(WorldServer world) {
+        ChunkProviderServer provider = world.getChunkProvider();
+        LinkedHashMap<Long, Job> q = QUEUES.computeIfAbsent(world, k -> new LinkedHashMap<>());
+        java.util.Set<Chunk> before = LOST.get(world);
+        java.util.Set<Chunk> now = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Chunk c : provider.loadedChunks.values()) {
+            if (c.isTerrainPopulated() || world.getPlayerChunkMap().getEntry(c.x, c.z) == null || WorldgenThread.pending(world, c.x, c.z)
+                    || loaded(provider, c.x + 1, c.z) == null || loaded(provider, c.x, c.z + 1) == null
+                    || loaded(provider, c.x + 1, c.z + 1) == null) {
+                continue;
+            }
+            Job j = q.get(ChunkPos.asLong(c.x, c.z));
+            if (j != null && j.chunk == c) {
+                continue;
+            }
+            if (before == null || !before.contains(c)) {
+                now.add(c);
+                continue;
+            }
+            q.put(ChunkPos.asLong(c.x, c.z), new Job(world, c, provider.chunkGenerator));
+            if (rescued++ < 10) {
+                Log.LOGGER.warn("Multi-Core: chunk {},{} in dimension {} was never decorated and nothing asked for it; decorated now",
+                        c.x, c.z, world.provider.getDimension());
+            }
+        }
+        LOST.put(world, now);
+    }
+
     static void pump(WorldServer world, boolean all) {
         if (draining) {
             return;
@@ -379,6 +431,9 @@ public final class Workers {
             do {
                 WorldgenThread.commitDone();
                 WorldgenThread.releaseHeld(world);
+                if (!all && world.getTotalWorldTime() % 100 == 0) {
+                    findLost(world);
+                }
                 LinkedHashMap<Long, Job> q = QUEUES.get(world);
                 if (q != null && !q.isEmpty() && (all || !autosaveNear(world))) {
                     handOver(world, q, all);
@@ -409,16 +464,42 @@ public final class Workers {
         } finally {
             draining = false;
         }
+        WorldgenThread.runTasks(); // what those populations left to the server thread belongs to their chunks
+    }
+
+    /** A job handed over and taken back before it began: in line again, its chunk marked undecorated as before. */
+    static void putBack(Job j) {
+        j.chunk.setTerrainPopulated(false); // checkLight set it when it was handed over
+        j.chunk.markDirty();
+        jobs--;
+        QUEUES.computeIfAbsent(j.world, k -> new LinkedHashMap<>()).putIfAbsent(ChunkPos.asLong(j.x, j.z), j);
     }
 
     private static void handOver(WorldServer world, LinkedHashMap<Long, Job> q, boolean all) {
         ChunkProviderServer provider = world.getChunkProvider();
         int m = Math.max(0, MultiCoreConfig.parallelMargin);
-        for (Iterator<Job> it = q.values().iterator(); it.hasNext(); ) {
-            Job j = it.next();
+        int room = all ? Integer.MAX_VALUE : WorldgenThread.room();
+        long[] waiting = all ? new long[0] : WorldgenThread.waiting(world);
+        int nearer = 0, given = 0;
+        List<Job> order = new ArrayList<>(q.values());
+        if (!all) {
+            // Nearest to a player first; the rest wait here, where they lease nothing.
+            for (Job j : order) {
+                j.distance = WorldgenThread.playerDistance(world, j.x, j.z);
+            }
+            order.sort((a, b) -> Long.compare(a.distance, b.distance));
+        }
+        for (Job j : order) {
+            long key = ChunkPos.asLong(j.x, j.z);
             if (loaded(provider, j.x, j.z) != j.chunk || j.chunk.isTerrainPopulated()) {
-                it.remove();
+                q.remove(key);
                 dropped++;
+                continue;
+            }
+            while (nearer < waiting.length && waiting[nearer] <= j.distance) {
+                nearer++;
+            }
+            if (nearer + given >= room || !all && waiting.length + given >= 256) {
                 continue;
             }
             j.minX = j.x - m;
@@ -426,27 +507,39 @@ public final class Workers {
             j.maxX = j.x + 1 + m;
             j.maxZ = j.z + 1 + m;
             boolean loaded = true;
-            for (int x = j.minX; x <= j.maxX && loaded; x++) {
+            boolean own = true;
+            boolean coming = false;
+            for (int x = j.minX; x <= j.maxX; x++) {
                 for (int z = j.minZ; z <= j.maxZ; z++) {
                     if (loaded(provider, x, z) == null) {
                         loaded = false;
-                        break;
+                        own &= x < j.x || x > j.x + 1 || z < j.z || z > j.z + 1;
+                        coming |= world.getPlayerChunkMap().getEntry(x, z) != null;
                     }
                 }
             }
             if (!loaded) {
                 if (!all) {
-                    // Margin chunks not there yet: it waits (the 2 x 2 always is; reads past it are safe points).
-                    leaseWaits++;
-                    continue;
+                    // Margin chunks not there yet: it waits. Not for good: at the edge of view of a player who stands
+                    // still nobody loads them, and 1.12 decorates (and sends) that edge with only the 2 x 2 loaded.
+                    long now = world.getTotalWorldTime();
+                    if (j.waitsSince < 0 || now < j.waitsSince) {
+                        j.waitsSince = now;
+                    }
+                    if (!own || now - j.waitsSince < (coming ? 200 : 40)) {
+                        leaseWaits++;
+                        continue;
+                    }
+                    edgeJobs++;
                 }
-                // Unload or stop: it runs now, leasing only its 2 x 2.
+                // It runs now, leasing only its 2 x 2; reads past it are safe points.
                 j.minX = j.x;
                 j.minZ = j.z;
                 j.maxX = j.x + 1;
                 j.maxZ = j.z + 1;
             }
-            it.remove();
+            q.remove(key);
+            given++;
             jobs++;
             long t0 = System.nanoTime();
             lightBeforePopulate(j.chunk);
@@ -1095,12 +1188,12 @@ public final class Workers {
     public static String stats() {
         StringBuilder b = new StringBuilder();
         b.append(String.format("worldgen.parallel: %d jobs in %d rounds (%d drains, largest round %d, %d threads): "
-                        + "%d committed, %d escaped (rerun on the server), %d generator runs on workers, %d generator escapes, %d on the server (lease not loaded), %d handed off, %d dropped (unloaded), "
+                        + "%d committed, %d escaped (rerun on the server), %d generator runs on workers, %d generator escapes, %d on the server (lease not loaded), %d handed off, %d dropped (unloaded), %d loaded again while queued, %d never asked for, "
                         + "%d nested plain, %d margin chunks loaded, %d lease waits; server: light %.0f ms, waiting %.0f ms, commit %.0f ms (on server/reruns %.0f, rest %.0f); "
                         + "workers %.0f ms (generators %.0f), populate lock held %.0f ms, waited %.0f ms, exclusive waited %.0f ms",
-                jobs, rounds, drains, maxRound, threads, committed, escaped, onWorkers, genEscapes, onServer, handedOff, dropped, nestedPlain, marginLoads, leaseWaits,
+                jobs, rounds, drains, maxRound, threads, committed, escaped, onWorkers, genEscapes, onServer, handedOff, dropped, reloaded, rescued, nestedPlain, marginLoads, leaseWaits,
                 lightNanos / 1e6, waitNanos / 1e6, commitNanos / 1e6, rerunNanos / 1e6, restNanos / 1e6,
-                WORK_NANOS.get() / 1e6, GEN_NANOS.get() / 1e6, POPULATE_HELD.get() / 1e6, POPULATE_WAIT.get() / 1e6, EXCLUSIVE_WAIT.get() / 1e6)).append(String.format(", world-data lock waited %.0f ms, %d timeouts", WORLD_DATA_WAIT.get() / 1e6, WORLD_DATA_TIMEOUTS.get()));
+                WORK_NANOS.get() / 1e6, GEN_NANOS.get() / 1e6, POPULATE_HELD.get() / 1e6, POPULATE_WAIT.get() / 1e6, EXCLUSIVE_WAIT.get() / 1e6)).append(", at the edge of view without margin ").append(edgeJobs).append(String.format(", world-data lock waited %.0f ms, %d timeouts", WORLD_DATA_WAIT.get() / 1e6, WORLD_DATA_TIMEOUTS.get()));
         try {
             @SuppressWarnings("unchecked")
             List<IWorldGenerator> list = sortedField == null ? null : (List<IWorldGenerator>) sortedField.get(null);
