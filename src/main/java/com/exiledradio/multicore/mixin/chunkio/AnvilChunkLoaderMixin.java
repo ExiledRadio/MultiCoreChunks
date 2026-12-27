@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.exiledradio.multicore.MultiCoreConfig;
 import com.exiledradio.multicore.chunkio.PrefetchCache;
 import com.exiledradio.multicore.chunkio.PrefetchHolder;
+import com.exiledradio.multicore.chunksave.UnwrittenChunks;
 
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.datafix.FixTypes;
@@ -59,11 +60,28 @@ public abstract class AnvilChunkLoaderMixin implements PrefetchHolder {
         return c;
     }
 
+    @Unique
+    private final UnwrittenChunks multicore$unwritten = new UnwrittenChunks();
+
+    @Override
+    public boolean multicore$waits(ChunkPos pos) {
+        AnvilChunkLoaderAccessor self = (AnvilChunkLoaderAccessor) this;
+        return UnwrittenChunks.foreign(self.multicore$chunksToSave()) ? multicore$unwritten.waits(pos)
+                : self.multicore$chunksToSave().containsKey(pos) || self.multicore$chunksBeingSaved().contains(pos);
+    }
+
+    @Inject(method = "writeChunkData", at = @At("RETURN"))
+    private void multicore$written(ChunkPos pos, NBTTagCompound tag, CallbackInfo ci) {
+        if (UnwrittenChunks.foreign(((AnvilChunkLoaderAccessor) this).multicore$chunksToSave())) {
+            multicore$unwritten.written(pos, tag);
+        }
+    }
+
     @Inject(method = "loadChunk__Async", remap = false, at = @At("HEAD"), cancellable = true)
     private void multicore$readAhead(World world, int x, int z, CallbackInfoReturnable<Object[]> cir) {
         PrefetchCache cache = multicore$cache;
         AnvilChunkLoaderAccessor self = (AnvilChunkLoaderAccessor) this;
-        if (cache == null || self.multicore$chunksToSave().containsKey(new ChunkPos(x, z))) {
+        if (cache == null || multicore$waits(new ChunkPos(x, z))) {
             return;
         }
         NBTTagCompound tag = cache.take(x, z);
@@ -78,6 +96,9 @@ public abstract class AnvilChunkLoaderMixin implements PrefetchHolder {
 
     @Inject(method = "addChunkToPending", at = @At("HEAD"))
     private void multicore$invalidate(ChunkPos pos, NBTTagCompound tag, CallbackInfo ci) {
+        if (UnwrittenChunks.foreign(((AnvilChunkLoaderAccessor) this).multicore$chunksToSave())) {
+            multicore$unwritten.saved(pos, tag);
+        }
         PrefetchCache c = multicore$cache;
         if (c != null) {
             c.invalidate(pos.x, pos.z);

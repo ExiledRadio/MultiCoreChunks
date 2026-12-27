@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.2-beta
+
+- Fixed chunks no longer being saved until the server was restarted, and the server hanging when stopped, in packs with the
+  MC-119971 patch of FermiumMixins or RLMixins turned on, such as RLCraft 2.9.3. 0.3.0-beta and 0.3.1-beta have
+  this bug. Those packs keep their own chunk saving now, and `chunkSaving.fastWrites` stays out of it.
+- Fixed server crashes (`ConcurrentModificationException`) with FermiumBooter and the backport mods. The fixes that make those
+  mods safe with the worldgen thread were only loaded with MixinBooter or Cleanroom. FermiumBooter 1.4 and newer load them now.
+- Fixed another crash of the same kind in Nether Update Backport, which could happen with every Mixin loader.
+- Multi-Core's tweaks to other mods, such as Quark and Open Terrain Generator, also load with FermiumBooter.
+- With a Mixin loader that can't load those fixes, such as MixinBootstrap, the worldgen thread turns itself off when backport
+  mods are installed. The log says so.
+
 ## 0.3.1-beta
 
 - Fixed missing chunks in new land: holes of 2 x 2 chunks that stayed until you left and came back.

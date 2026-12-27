@@ -141,14 +141,16 @@ public class MultiCorePlugin implements IFMLLoadingPlugin {
         }
         boolean booter = present(cl, "zone.rong.mixinbooter.ILateMixinLoader");
         List<String> configs = getMixinConfigs();
-        // No late loader (MixinBootstrap): mixins into other mods stay off. Registered here, at coremod time, they
+        // FermiumBooter has a late loader of its own. With neither (MixinBootstrap), mixins into other mods stay off and
+        // LateCompat.check turns the worldgen thread off if one is needed. Registered here, at coremod time, they
         // made Mixin load their target classes before the mods' jars were on the class path; in RLCraft 2.9.3 Potion
         // Core's PotionCoreEventHandler then failed to load (RLTweaker read null bytes) and the server stopped.
         // CompatMixins.select and installedMods stay for a later loader-time registration.
         for (String config : configs) {
             org.spongepowered.asm.mixin.Mixins.addConfiguration(config);
         }
-        Log.LOGGER.info("Multi-Core: mixins registered through {}", booter ? "MixinBooter"
+        boolean fermium = !booter && enqueueLate(cl);
+        Log.LOGGER.info("Multi-Core: mixins registered through {}", booter ? "MixinBooter" : fermium ? "FermiumBooter"
                 : "another Mixin loader (MixinBootstrap?); mixins into other mods are off");
     }
 
@@ -197,6 +199,25 @@ public class MultiCorePlugin implements IFMLLoadingPlugin {
                 return found.getOrDefault(modid, "none");
             }
         };
+    }
+
+    /** FermiumBooter without MixinBooter (1.4 and newer): it asks its late entries when Forge knows the mods. */
+    private static boolean enqueueLate(ClassLoader cl) {
+        try {
+            Class<?> api = Class.forName("fermiumbooter.FermiumRegistryAPI", true, cl);
+            java.util.function.Supplier<Boolean> entry = () -> {
+                LateCompat.addConfigs();
+                return Boolean.FALSE; // added above, for the mods installed
+            };
+            api.getMethod("enqueueMixin", boolean.class, String.class, java.util.function.Supplier.class)
+                    .invoke(null, true, "mixins.multicore.compat (for the installed mods)", entry);
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            Log.LOGGER.warn("Multi-Core: FermiumBooter's late mixins not usable", e);
+            return false;
+        }
     }
 
     private static boolean registered;

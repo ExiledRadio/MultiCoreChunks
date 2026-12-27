@@ -37,40 +37,7 @@ public final class CompatMixins {
         if (MultiCoreConfig.terrain && mods.has("updateaquaticbackport")) {
             configs.add("mixins.multicore.compat.uab.json");
         }
-        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("updateaquaticbackport")) {
-            // RequiredWater.check from population off the server thread. Checked against 1.3.1 and 1.5.1; the config is not
-            // required, so a version without the class only logs a warning.
-            configs.add("mixins.multicore.compat.uabwater.json");
-        }
-        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("backportcore")) {
-            // DeferredPlacement.queue from generators off the server thread (Core 1.8.1 and older queue without a lock).
-            configs.add("mixins.multicore.compat.coredeferred.json");
-        }
-        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("netherupdatebackport")) {
-            // NetherLightRepair.queue from nether population and chunk loads off the server thread (checked against 1.4.2).
-            configs.add("mixins.multicore.compat.nublight.json");
-        }
-        if (MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) {
-            // Family handlers that fill plain "server thread only" collections from chunk load, chunk data and population
-            // events: off the server thread they run at the server's next tick (checked against the live versions).
-            String[][] threads = {{"cavesandcliffsbackport", "ccthreads"}, {"villagerbackport", "vbthreads"},
-                    {"trailsandtalesbackport", "ttthreads"}, {"buzzybeesbackport", "bbthreads"}, {"backportcore", "corethreads"}};
-            for (String[] t : threads) {
-                if (mods.has(t[0])) {
-                    configs.add("mixins.multicore.compat." + t[1] + ".json");
-                }
-            }
-        }
-        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("wildupdatebackport")
-                && olderThan(mods.version("wildupdatebackport"), 1, 4, 2)) {
-            // DeepDarkPending's waiting map, filled by population (1.4.2 locks it itself).
-            configs.add("mixins.multicore.compat.wuthreads.json");
-        }
-        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("trickytrialsbackport")
-                && olderThan(mods.version("trickytrialsbackport"), 1, 4, 1)) {
-            // FarmAnimals.tell builds a packet off the server thread (1.4.1 sends it from the server thread itself).
-            configs.add("mixins.multicore.compat.trickythreads.json");
-        }
+        configs.addAll(threads(mods));
         if (MultiCoreConfig.terrain && mods.has("openterraingenerator")) {
             configs.add("mixins.multicore.compat.otg.json");
         }
@@ -133,6 +100,46 @@ public final class CompatMixins {
         }
         if (!configs.isEmpty()) {
             Log.LOGGER.info("Multi-Core late mixin configs: {}", configs);
+        }
+        return configs;
+    }
+
+    /** The configs without which a mod is not safe with worldgen off the server thread. */
+    static List<String> threads(Mods mods) {
+        List<String> configs = new ArrayList<>();
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("updateaquaticbackport")) {
+            // RequiredWater.check from population off the server thread. Checked against 1.3.1 and 1.5.1; the config is not
+            // required, so a version without the class only logs a warning.
+            configs.add("mixins.multicore.compat.uabwater.json");
+        }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("backportcore")) {
+            // DeferredPlacement.queue from generators off the server thread (Core 1.8.1 and older queue without a lock).
+            configs.add("mixins.multicore.compat.coredeferred.json");
+        }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("netherupdatebackport")) {
+            // NetherLightRepair.queue from nether population and chunk loads off the server thread (checked against 1.4.2).
+            configs.add("mixins.multicore.compat.nublight.json");
+        }
+        if (MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) {
+            // Family handlers that fill plain "server thread only" collections from chunk load, chunk data and population
+            // events: off the server thread they run at the server's next tick (checked against the live versions).
+            String[][] threads = {{"cavesandcliffsbackport", "ccthreads"}, {"villagerbackport", "vbthreads"},
+                    {"trailsandtalesbackport", "ttthreads"}, {"buzzybeesbackport", "bbthreads"}, {"backportcore", "corethreads"}};
+            for (String[] t : threads) {
+                if (mods.has(t[0])) {
+                    configs.add("mixins.multicore.compat." + t[1] + ".json");
+                }
+            }
+        }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("wildupdatebackport")
+                && olderThan(mods.version("wildupdatebackport"), 1, 4, 2)) {
+            // DeepDarkPending's waiting map, filled by population (1.4.2 locks it itself).
+            configs.add("mixins.multicore.compat.wuthreads.json");
+        }
+        if ((MultiCoreConfig.worldgenThread || MultiCoreConfig.parallel) && mods.has("trickytrialsbackport")
+                && olderThan(mods.version("trickytrialsbackport"), 1, 4, 1)) {
+            // FarmAnimals.tell builds a packet off the server thread (1.4.1 sends it from the server thread itself).
+            configs.add("mixins.multicore.compat.trickythreads.json");
         }
         return configs;
     }

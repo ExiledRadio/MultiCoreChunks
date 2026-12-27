@@ -42,6 +42,7 @@ public class MultiCore {
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         MultiCoreConfig.load();
+        LateCompat.check();
         MinecraftForge.EVENT_BUS.register(this);
         com.exiledradio.multicore.debug.CrashSection.register();
         if (MultiCoreConfig.unloadUnwatched) {
@@ -79,7 +80,8 @@ public class MultiCore {
         if (MultiCoreConfig.chunkLoading) {
             MinecraftForge.EVENT_BUS.register(new ChunkPrefetcher());
         }
-        if (MultiCoreConfig.terrain && net.minecraftforge.fml.common.Loader.isModLoaded(
+        // These two shape off the server thread, which is only safe with their mixins.
+        if (MultiCoreConfig.terrain && LateCompat.registered() && net.minecraftforge.fml.common.Loader.isModLoaded(
                 com.exiledradio.multicore.compat.uab.UpdateAquaticCompat.MODID)) {
             com.exiledradio.multicore.compat.uab.UpdateAquaticCompat.register();
         }
@@ -91,7 +93,7 @@ public class MultiCore {
                 com.exiledradio.multicore.compat.dimstack.DimstackCompat.MODID)) {
             com.exiledradio.multicore.compat.dimstack.DimstackCompat.register();
         }
-        if (MultiCoreConfig.terrain && net.minecraftforge.fml.common.Loader.isModLoaded(
+        if (MultiCoreConfig.terrain && LateCompat.registered() && net.minecraftforge.fml.common.Loader.isModLoaded(
                 com.exiledradio.multicore.compat.otg.OtgCompat.MODID)) {
             com.exiledradio.multicore.compat.otg.OtgCompat.register();
         }

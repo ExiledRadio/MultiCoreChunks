@@ -26,6 +26,9 @@ import net.minecraftforge.fml.common.gameevent.TickEvent;
  * worldgen thread those events fire off the server thread, and the set raced the tick (ConcurrentModificationException
  * in the tick loop, family soak in the Nether). A chunk queued from another thread waits in a concurrent queue and is
  * added on the server thread at the start of that world's next tick, so it is still relit.
+ *
+ * <p>The server thread's own calls wait there too: relighting can wait for the worldgen thread, chunk loads are handled
+ * in that wait, and one added to the set the tick was walking (same crash, Dregora with FermiumBooter).
  */
 @Mixin(targets = "com.exiledradio.netherupdatebackport.biome.NetherLightRepair", remap = false)
 public abstract class NetherLightRepairMixin {
@@ -37,14 +40,17 @@ public abstract class NetherLightRepairMixin {
         throw new AssertionError();
     }
 
+    /** The thread taking the queue in: only its calls reach the set. */
+    private static volatile Thread multicore$taking;
+
     private static boolean multicore$serverThread(World world) {
         MinecraftServer server = world.getMinecraftServer();
         return server == null || server.isCallingFromMinecraftThread();
     }
 
     @Inject(method = "queue", at = @At("HEAD"), cancellable = true)
-    private static void multicore$queueOffThread(World world, ChunkPos pos, CallbackInfo ci) {
-        if (multicore$serverThread(world)) {
+    private static void multicore$queueLater(World world, ChunkPos pos, CallbackInfo ci) {
+        if (multicore$taking == Thread.currentThread()) {
             return;
         }
         ConcurrentLinkedQueue<ChunkPos> queue;
@@ -64,8 +70,13 @@ public abstract class NetherLightRepairMixin {
         if (queue == null || !multicore$serverThread(event.world)) {
             return;
         }
-        for (ChunkPos pos; (pos = queue.poll()) != null;) {
-            queue(event.world, pos);
+        multicore$taking = Thread.currentThread();
+        try {
+            for (ChunkPos pos; (pos = queue.poll()) != null;) {
+                queue(event.world, pos);
+            }
+        } finally {
+            multicore$taking = null;
         }
     }
 }

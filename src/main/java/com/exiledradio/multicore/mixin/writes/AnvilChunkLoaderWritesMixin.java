@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import com.exiledradio.multicore.chunksave.ChunkWrites;
+import com.exiledradio.multicore.chunksave.UnwrittenChunks;
 import com.exiledradio.multicore.chunksave.WriteQueue;
 
 import net.minecraft.nbt.NBTTagCompound;
@@ -47,17 +48,25 @@ public abstract class AnvilChunkLoaderWritesMixin {
         return q;
     }
 
+    /** Another mod's chunk saving (see UnwrittenChunks.foreign): its map, its lock, its writes. */
+    @Unique
+    private boolean multicore$foreign() {
+        return UnwrittenChunks.foreign(((AnvilChunkLoaderWritesAccessor) this).multicore$waitingWrites());
+    }
+
     /** Vanilla goes on: it puts the same tag again unless the chunk is being written, and wakes the IO thread. */
     @Inject(method = "addChunkToPending", at = @At("HEAD"))
     private void multicore$queue(ChunkPos pos, NBTTagCompound compound, CallbackInfo ci) {
-        multicore$writes().add(pos, compound);
+        if (!multicore$foreign()) {
+            multicore$writes().add(pos, compound);
+        }
     }
 
     /** With nothing waiting vanilla answers (and logs the end of a flush). */
     @Inject(method = "writeNextIO", at = @At("HEAD"), cancellable = true)
     private void multicore$write(CallbackInfoReturnable<Boolean> cir) {
         AnvilChunkLoaderWritesAccessor self = (AnvilChunkLoaderWritesAccessor) this;
-        if (!self.multicore$waitingWrites().isEmpty()) {
+        if (!multicore$foreign() && !self.multicore$waitingWrites().isEmpty()) {
             multicore$writes().next(self::multicore$writeChunkData);
             cir.setReturnValue(true);
         }
@@ -69,6 +78,9 @@ public abstract class AnvilChunkLoaderWritesMixin {
      */
     @Inject(method = "loadChunk__Async", remap = false, at = @At("HEAD"), cancellable = true)
     private void multicore$loadWaiting(World world, int x, int z, CallbackInfoReturnable<Object[]> cir) {
+        if (multicore$foreign()) {
+            return;
+        }
         NBTTagCompound tag = ((AnvilChunkLoaderWritesAccessor) this).multicore$waitingWrites().get(new ChunkPos(x, z));
         if (tag != null) {
             ChunkWrites.loadedWaiting();

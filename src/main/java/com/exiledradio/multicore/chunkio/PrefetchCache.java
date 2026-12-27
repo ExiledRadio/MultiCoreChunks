@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.exiledradio.multicore.MultiCoreConfig;
-import com.exiledradio.multicore.mixin.chunkio.AnvilChunkLoaderAccessor;
 
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -97,9 +96,7 @@ public final class PrefetchCache {
     }
 
     private boolean pendingSave(int x, int z) {
-        ChunkPos cp = new ChunkPos(x, z);
-        AnvilChunkLoaderAccessor a = (AnvilChunkLoaderAccessor) loader;
-        return a.multicore$chunksToSave().containsKey(cp) || a.multicore$chunksBeingSaved().contains(cp);
+        return ((PrefetchHolder) loader).multicore$waits(new ChunkPos(x, z));
     }
 
     /** Worker side: reads the chunk's tag from its region file and publishes it if no save happened meanwhile. */

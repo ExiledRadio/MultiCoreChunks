@@ -17,7 +17,8 @@ reaches the horizon. Click the picture for the 15 second video.
 Minecraft 1.12.2 on either loader. The same jar works on both.
 
 - **Forge** 14.23.5.2847 or newer, with [MixinBooter](https://www.curseforge.com/minecraft/mc-mods/mixin-booter)
-  (tested on Forge 2847 and 2860 with MixinBooter 11.18 and 12.5), Java 8
+  (tested on Forge 2847 and 2860 with MixinBooter 11.18 and 12.5) or FermiumBooter 1.4 or newer (tested with 1.4.1 and 1.7.2),
+  Java 8
 - **[Cleanroom](https://github.com/CleanroomMC/Cleanroom)** 0.6.8 or newer (tested on 0.6.8, 0.7.18 and 0.7.20), which has
   MixinBooter built in
 
@@ -118,8 +119,8 @@ worldgen thread and keeps the rest.
 - With the worldgen thread on, a new world isn't generated exactly as it would be without the mod. Biomes
   match, but some blocks placed while chunks are decorated can differ, because chunks are populated in a
   different order.
-- In packs that load Mixin through MixinBootstrap instead of MixinBooter, such as RLCraft 2.9, Multi-Core Chunks works but
-  its tweaks to other mods are off.
+- In packs that load Mixin through MixinBootstrap, such as RLCraft 2.9, Multi-Core Chunks works but its tweaks to other mods
+  are off. If the backport mods are installed there, the worldgen thread is off too.
 - It doesn't raise your FPS. New land shows sooner, and the server side stops lagging.
 
 ## Reporting bugs

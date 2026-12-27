@@ -9,4 +9,7 @@ package com.exiledradio.multicore.chunkio;
 public interface PrefetchHolder {
 
     PrefetchCache multicore$cache();
+
+    /** Whether a save of the chunk is not in the region file yet. */
+    boolean multicore$waits(net.minecraft.util.math.ChunkPos pos);
 }
